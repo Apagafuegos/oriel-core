@@ -7,6 +7,7 @@ mod error;
 mod secret;
 
 pub mod models;
+pub mod uri;
 
 pub use error::DomainError;
 pub use secret::{Extra, SecretString, SecretValue};

@@ -31,6 +31,8 @@ ml-kem = { version = "0.3.8", default-features = false, features = ["alloc", "ha
 opaque-ke = { version = "=4.0.1", default-features = false, features = ["ristretto255"] }
 pk-crypto = { path = "crates/pk-crypto", version = "0.1.0" }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+psl = "2.1.282"
+regex = { version = "1.13.2", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 sha2 = { version = "0.11.3", default-features = false, features = ["zeroize"] }
@@ -39,6 +41,7 @@ sha3 = { version = "0.12.0", default-features = false, features = ["zeroize"] }
 subtle = { version = "2.6.1", default-features = false }
 thiserror = "2.0.21"
 unicode-normalization = { version = "0.1.26", default-features = false }
+url = "2.5.9"
 windows-sys = { version = "0.61.2", features = ["Win32_System_Memory"] }
 x-wing = { version = "0.1.1", default-features = false, features = ["zeroize"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc", "derive"] }
