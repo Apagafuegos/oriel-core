@@ -1073,6 +1073,15 @@ version = "0.1.0"
 [[package]]
 name = "pk-wasm"
 version = "0.1.0"
+dependencies = [
+ "pk-crypto",
+ "pk-domain",
+ "pk-ipc-proto",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "zeroize",
+]
 
 [[package]]
 name = "pkcs8"
