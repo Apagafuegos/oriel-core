@@ -98,18 +98,9 @@ pub struct OpaqueExportKey {
 
 impl OpaqueExportKey {
     /// Construct from a zeroizing 64-byte secret buffer (crate-internal only).
-    #[allow(dead_code)]
     #[must_use]
     pub(crate) const fn from_secret_bytes(inner: SecretBytes<OPAQUE_EXPORT_KEY_LEN>) -> Self {
         Self { inner }
-    }
-
-    /// Construct from a 64-byte slice (crate-internal only).
-    #[allow(dead_code)]
-    pub(crate) fn try_from_slice(slice: &[u8]) -> Result<Self, CryptoError> {
-        Ok(Self {
-            inner: SecretBytes::try_from_slice(slice)?,
-        })
     }
 
     #[must_use]
@@ -883,7 +874,9 @@ mod tests {
     #[test]
     fn account_wrap_matches_independent_golden_vector() {
         let g = load_golden().account_wrap;
-        let export_key = OpaqueExportKey::try_from_slice(&decode_hex(&g.export_key_hex)).unwrap();
+        let export_key = OpaqueExportKey::from_secret_bytes(
+            SecretBytes::try_from_slice(&decode_hex(&g.export_key_hex)).unwrap(),
+        );
         let user_key = UserKey::from_bytes(decode_arr(&g.user_key_hex));
 
         // Pin exact AccountWrapKey HKDF-SHA-512 output

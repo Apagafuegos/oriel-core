@@ -116,4 +116,12 @@ pub enum CryptoError {
     /// Session blob belongs to a different account than requested.
     #[error("session blob account mismatch")]
     AccountMismatch,
+
+    /// Authentication, key exchange, or key confirmation failed.
+    ///
+    /// Intentionally opaque: callers cannot distinguish a wrong password, an
+    /// unknown account, a rogue server setup, a KDF parameter mismatch, or a
+    /// tampered handshake message.
+    #[error("authentication failed")]
+    AuthenticationFailed,
 }

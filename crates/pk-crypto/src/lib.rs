@@ -9,6 +9,7 @@ pub mod error;
 pub mod hierarchy;
 pub mod kem;
 pub mod keys;
+pub mod opaque;
 pub mod password;
 pub mod signature;
 pub mod wraps;
@@ -33,6 +34,20 @@ pub use kem::{
 };
 pub use keys::{
     ItemDek, KEY_LEN, NONCE_LEN, Nonce24, SecretBytes, SecretVec, UserKey, WrappingKey,
+};
+pub use opaque::{
+    ClientLoginAwaitingConfirm, ClientLoginComplete, ClientLoginStarted,
+    ClientRegistrationComplete, ClientRegistrationStarted, HYBRID_CONFIRM_KEY_LEN,
+    HYBRID_CONFIRM_MAC_LEN, HYBRID_SESSION_KEY_LEN, HYBRID_TRANSCRIPT_HASH_LEN,
+    HybridLoginConfirmed, HybridLoginFinish, HybridLoginResponse, HybridLoginStart,
+    HybridRegistrationFinish, HybridRegistrationResponse, HybridRegistrationStart,
+    HybridSessionKey, MLKEM768_CT_LEN, MLKEM768_EK_LEN, MLKEM768_SS_LEN,
+    OPAQUE_C2S_CONFIRM_INFO_DOMAIN, OPAQUE_FAKE_KDF_PARAMS_DOMAIN, OPAQUE_FAKE_PARAMS_SECRET_LEN,
+    OPAQUE_KE1_LEN, OPAQUE_KE2_LEN, OPAQUE_KE3_LEN, OPAQUE_LOGIN_CONTEXT_DOMAIN,
+    OPAQUE_PROTOCOL_VERSION_V1, OPAQUE_REG_REQUEST_LEN, OPAQUE_REG_RESPONSE_LEN,
+    OPAQUE_REG_UPLOAD_LEN, OPAQUE_S2C_CONFIRM_INFO_DOMAIN, OPAQUE_SERVER_IDENTITY,
+    OPAQUE_SERVER_SETUP_RAW_LEN, OPAQUE_SESSION_KEY_INFO_DOMAIN, OPAQUE_TRANSCRIPT_DOMAIN,
+    OpaqueServerRecord, OpaqueServerSetup, ServerLoginStarted,
 };
 pub use password::{
     CONSTRAINED_KDF_ITERATIONS, CONSTRAINED_KDF_MEMORY_KIB, CONSTRAINED_KDF_PARALLELISM,
