@@ -31,6 +31,25 @@ All registration/login messages and stored server records use strict determinist
 
 `ServerLoginStarted` is intentionally in-memory only (non-`Clone`, non-serializable, `ZeroizeOnDrop`). Neither side can access `HybridSessionKey` (nor the client `OpaqueExportKey` during login) until the peer's confirmation MAC verifies in constant time.
 
+## npm package `@pk/core-wasm`
+
+Built from `crates/pk-wasm` in [`bindings/wasm`](bindings/wasm). Releases contain it as `pk-core-wasm-<version>.tgz` with a `SHA256SUMS` file.
+
+```bash
+cd bindings/wasm
+npm run build   # fetches wasm-bindgen and wasm-opt at fixed versions into target/tools (Linux only)
+npm run size    # the file has to stay under 900,000 bytes with gzip
+npm test        # the built file against native code: login, desktop bridge, agent grants, passkeys
+```
+
+- Keys stay inside the module. The page holds numeric handles, and `lock`, `opaque_cancel` and `bridge_close` wipe what is behind them. The exceptions are `bridge_identity_export` and `export_session_blob`, whose results have to be wrapped before they are stored.
+- `decrypt_item` returns passkeys with an empty `private_key`. Save the edited item with `update_item`, which puts the keys back; `encrypt_item` refuses such an item.
+- Functions that derive a key from the password take a noticeable time. They return promises but still block their thread, so run them in a worker or an offscreen document.
+
+To release, set the version in `Cargo.toml` and `bindings/wasm/package.json`, merge, and push the tag `v<version>` of a commit on `main`.
+
+After an update of the `psl` crate, run `scripts/update-suffixes.sh`; the tests of `pk-domain` fail until then.
+
 ## Toolchain & Verification
 
 The pinned Rust toolchain (`1.99.1`, Edition 2024, `rustfmt`, `clippy`, and `wasm32-unknown-unknown`) is defined in [`rust-toolchain.toml`](rust-toolchain.toml).

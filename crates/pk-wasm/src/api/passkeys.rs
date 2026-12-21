@@ -1,0 +1,241 @@
+//! Passkeys inside encrypted logins. Private keys stay in here: creating one
+//! returns the encrypted item, and signing starts from it.
+//!
+//! Binary members of requests and responses are unpadded base64url, as in the
+//! JSON forms of WebAuthn.
+
+use pk_domain::models::{ItemData, Login, PasskeyAlgorithm, UnixMillis, VaultItem};
+use pk_domain::webauthn::{
+    self, ClientData, WebAuthnCreateRequest, WebAuthnGetRequest, b64url, validate_rp_id,
+};
+use serde::{Deserialize, Serialize};
+
+use super::items::{RecordRef, open_item, seal};
+use super::with_session;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateRequest {
+    /// Reported by the browser, never by the page.
+    origin: String,
+    rp_id: Option<String>,
+    rp_name: Option<String>,
+    user_handle: String,
+    user_name: Option<String>,
+    user_display_name: Option<String>,
+    algorithms: Vec<i64>,
+    challenge: String,
+    cross_origin: bool,
+    top_origin: Option<String>,
+    /// Alone controls the `UV` bit (CR-6).
+    user_verified: bool,
+    discoverable: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GetRequest {
+    origin: String,
+    rp_id: Option<String>,
+    challenge: String,
+    cross_origin: bool,
+    top_origin: Option<String>,
+    allow_credentials: Vec<String>,
+    user_verified: bool,
+}
+
+#[derive(Serialize)]
+struct CreateResponse {
+    credential_id: String,
+    client_data_json: String,
+    authenticator_data: String,
+    attestation_object: String,
+    public_key: String,
+    public_key_algorithm: i64,
+}
+
+#[derive(Serialize)]
+struct GetResponse {
+    credential_id: String,
+    client_data_json: String,
+    authenticator_data: String,
+    signature: String,
+    user_handle: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ListedPasskey<'a> {
+    credential_id: &'a str,
+    rp_id: &'a str,
+    user_handle: Option<&'a str>,
+    user_name: Option<&'a str>,
+    user_display_name: Option<&'a str>,
+    discoverable: bool,
+    /// Whether this version can sign with it.
+    usable: bool,
+    created_at: Option<UnixMillis>,
+}
+
+/// Where a new passkey goes.
+pub enum PasskeyHome<'a> {
+    /// The envelope of an existing login.
+    Existing(&'a [u8]),
+    /// A new login as `VaultItem` JSON.
+    New(&'a str),
+}
+
+/// A new passkey, to be stored before the page gets the response.
+pub struct CreatedPasskey {
+    pub ciphertext: Vec<u8>,
+    pub response_json: String,
+}
+
+fn bytes(text: &str) -> Result<Vec<u8>, String> {
+    b64url::decode(text).map_err(|_| "invalid base64url".to_owned())
+}
+
+fn client_data(
+    challenge: &str,
+    cross_origin: bool,
+    top_origin: Option<String>,
+) -> Result<ClientData, String> {
+    Ok(ClientData::Challenge {
+        challenge: bytes(challenge)?,
+        cross_origin,
+        top_origin,
+    })
+}
+
+fn login_of(item: &mut VaultItem) -> Result<&mut Login, String> {
+    match &mut item.data {
+        ItemData::Login(login) => Ok(login),
+        _ => Err("not a login item".to_owned()),
+    }
+}
+
+/// The relying party that `origin` may act for, or an error.
+pub fn webauthn_validate_rp_id(origin: &str, rp_id: Option<&str>) -> Result<String, String> {
+    validate_rp_id(origin, rp_id).map_err(|error| error.to_string())
+}
+
+/// Create a passkey inside a login.
+pub fn webauthn_create(
+    handle: u32,
+    record: &RecordRef,
+    home: &PasskeyHome<'_>,
+    request_json: &str,
+    now_ms: i64,
+) -> Result<CreatedPasskey, String> {
+    let request: CreateRequest =
+        serde_json::from_str(request_json).map_err(|_| "invalid request".to_owned())?;
+    let now = UnixMillis(now_ms);
+    let request = WebAuthnCreateRequest {
+        user_handle: bytes(&request.user_handle)?,
+        client_data: client_data(&request.challenge, request.cross_origin, request.top_origin)?,
+        origin: request.origin,
+        rp_id: request.rp_id,
+        rp_name: request.rp_name,
+        user_name: request.user_name,
+        user_display_name: request.user_display_name,
+        pub_key_cred_params: request.algorithms,
+        user_verified: request.user_verified,
+        discoverable: request.discoverable,
+        created_at: Some(now),
+    };
+    with_session(handle, |session| {
+        let mut item = match home {
+            PasskeyHome::Existing(ciphertext) => {
+                let mut item = open_item(session, record, ciphertext)?;
+                item.touch(now)
+                    .map_err(|_| "invalid vault item".to_owned())?;
+                item
+            }
+            PasskeyHome::New(json) => VaultItem::from_json(json.as_bytes())
+                .map_err(|_| "invalid vault item".to_owned())?,
+        };
+        let login = login_of(&mut item)?;
+        let created = webauthn::webauthn_create(&request).map_err(|error| error.to_string())?;
+        login.passkeys.push(created.passkey);
+
+        let json = item
+            .to_json()
+            .map_err(|_| "serialization failed".to_owned())?;
+        let response = CreateResponse {
+            credential_id: b64url::encode(&created.credential_id),
+            client_data_json: b64url::encode(&created.client_data_json.unwrap_or_default()),
+            authenticator_data: b64url::encode(&created.authenticator_data),
+            attestation_object: b64url::encode(&created.attestation_object),
+            public_key: b64url::encode(&created.public_key_spki),
+            public_key_algorithm: created.public_key_algorithm,
+        };
+        Ok(CreatedPasskey {
+            ciphertext: seal(session, record, json.expose())?,
+            response_json: serde_json::to_string(&response)
+                .map_err(|_| "serialization failed".to_owned())?,
+        })
+    })
+}
+
+/// The passkeys of a login, without their private keys.
+pub fn webauthn_list(handle: u32, record: &RecordRef, ciphertext: &[u8]) -> Result<String, String> {
+    with_session(handle, |session| {
+        let mut item = open_item(session, record, ciphertext)?;
+        let login = login_of(&mut item)?;
+        let listed: Vec<ListedPasskey<'_>> = login
+            .passkeys
+            .iter()
+            .map(|passkey| ListedPasskey {
+                credential_id: &passkey.credential_id,
+                rp_id: &passkey.rp_id,
+                user_handle: passkey.user_handle.as_deref(),
+                user_name: passkey.user_name.as_deref(),
+                user_display_name: passkey.user_display_name.as_deref(),
+                discoverable: passkey.discoverable,
+                usable: !matches!(passkey.algorithm, PasskeyAlgorithm::Other(_)),
+                created_at: passkey.created_at,
+            })
+            .collect();
+        serde_json::to_string(&listed).map_err(|_| "serialization failed".to_owned())
+    })
+}
+
+/// Sign in with one passkey of a login.
+pub fn webauthn_get(
+    handle: u32,
+    record: &RecordRef,
+    ciphertext: &[u8],
+    credential_id: &str,
+    request_json: &str,
+) -> Result<String, String> {
+    let request: GetRequest =
+        serde_json::from_str(request_json).map_err(|_| "invalid request".to_owned())?;
+    let request = WebAuthnGetRequest {
+        client_data: client_data(&request.challenge, request.cross_origin, request.top_origin)?,
+        allow_credentials: request
+            .allow_credentials
+            .iter()
+            .map(|id| bytes(id))
+            .collect::<Result<_, _>>()?,
+        origin: request.origin,
+        rp_id: request.rp_id,
+        user_verified: request.user_verified,
+    };
+    with_session(handle, |session| {
+        let mut item = open_item(session, record, ciphertext)?;
+        let passkey = login_of(&mut item)?
+            .passkeys
+            .iter()
+            .find(|it| it.credential_id == credential_id)
+            .ok_or_else(|| "no such passkey".to_owned())?;
+        let signed =
+            webauthn::webauthn_get(&request, passkey).map_err(|error| error.to_string())?;
+        serde_json::to_string(&GetResponse {
+            credential_id: b64url::encode(&signed.credential_id),
+            client_data_json: b64url::encode(&signed.client_data_json.unwrap_or_default()),
+            authenticator_data: b64url::encode(&signed.authenticator_data),
+            signature: b64url::encode(&signed.signature),
+            user_handle: signed.user_handle.as_deref().map(b64url::encode),
+        })
+        .map_err(|_| "serialization failed".to_owned())
+    })
+}
