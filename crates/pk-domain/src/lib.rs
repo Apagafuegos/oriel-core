@@ -6,6 +6,7 @@ mod codec;
 mod error;
 mod secret;
 
+pub mod generator;
 pub mod models;
 pub mod totp;
 pub mod uri;
