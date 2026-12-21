@@ -14,7 +14,8 @@ use pk_crypto::{
     HybridVerifyingKey, KdfId, KdfParams, MIN_KDF_MEMORY_KIB, MIN_KDF_PARALLELISM,
     MLDSA65_SIGNATURE_LEN, MasterPassword, OpaqueServerRecord, OpaqueServerSetup,
     SealedSessionBlob, SecretBytes, SecretVec, SessionBlob, SessionMetadata, UserKey, WrappingKey,
-    XWingCiphertext, XWingPublicKey, XWingSecretKey, derive_password_wrapping_key,
+    XWING_CIPHERTEXT_LEN, XWingCiphertext, XWingPublicKey, XWingSecretKey,
+    derive_password_wrapping_key,
 };
 use proptest::prelude::*;
 use zeroize::Zeroize;
@@ -221,8 +222,13 @@ proptest! {
         t2 in rand_string(40), i2 in rand_string(40), f2 in rand_string(40),
         chars in proptest::collection::vec(any::<char>(), 2..=40usize),
         raw1 in any::<usize>(), raw2 in any::<usize>(),
+        changed in 1u8..8,
     ) {
         let key = &fixture().key;
+        // Change only some of the fields, so each one has to be bound by itself.
+        let t2 = if changed & 1 != 0 { t2 } else { t1.clone() };
+        let i2 = if changed & 2 != 0 { i2 } else { i1.clone() };
+        let f2 = if changed & 4 != 0 { f2 } else { f1.clone() };
         prop_assume!((&t1, &i1, &f1) != (&t2, &i2, &f2));
         let env = CipherEnvelope::seal(key, KdfId::None, ctx(&t1, &i1, &f1), b"bound").unwrap();
         prop_assert_eq!(
@@ -248,18 +254,15 @@ proptest! {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 256, failure_persistence: None, ..ProptestConfig::default() })]
-    #[test]
-    fn prop_envelope_rejects_every_single_bit_flip(pos in any::<usize>()) {
-        let fix = fixture();
+#[test]
+fn envelope_rejects_every_single_bit_flip() {
+    let fix = fixture();
+    for bit in 0..fix.env_wire.len() * 8 {
         let mut m = fix.env_wire.clone();
-        let p = pos % (m.len() * 8);
-        m[p / 8] ^= 1 << (p % 8);
-        let opened = CipherEnvelope::from_bytes(&m)
-            .map(|e| e.open(&fix.key, fixture_ctx()).is_ok())
-            .unwrap_or(false);
-        prop_assert!(!opened);
+        flip(&mut m, [bit]);
+        let opened =
+            CipherEnvelope::from_bytes(&m).is_ok_and(|e| e.open(&fix.key, fixture_ctx()).is_ok());
+        assert!(!opened, "envelope opened with bit {bit} flipped");
     }
 }
 
@@ -283,26 +286,14 @@ proptest! {
     #[test]
     fn prop_corrupted_kem_ciphertext_never_yields_the_shared_key(
         x25519_part in any::<bool>(),
-        bits in proptest::collection::vec(0usize..8704usize, 1..=8usize),
+        bits in proptest::collection::vec(any::<usize>(), 1..=8usize),
     ) {
         let fix = fixture();
+        // X25519 ignores the top bit of its last byte, but X-Wing also hashes the
+        // X25519 ciphertext into the shared secret, so no bit is exempt.
         let mut raw = fix.kem_ct.to_bytes();
-        let positions: BTreeSet<usize> = bits
-            .into_iter()
-            .map(|b| {
-                if x25519_part {
-                    // RFC 7748 masks the top bit of the last X25519 byte (bit 7 of
-                    // byte 1119), so that one bit never changes the shared secret.
-                    let rel = b % 255;
-                    1088 * 8 + if rel >= 63 { rel + 1 } else { rel }
-                } else {
-                    b
-                }
-            })
-            .collect();
-        for p in &positions {
-            raw[p / 8] ^= 1 << (p % 8);
-        }
+        let part = if x25519_part { 1088..XWING_CIPHERTEXT_LEN } else { 0..1088 };
+        flip(&mut raw[part], bits);
         let Ok(bad) = XWingCiphertext::from_bytes(&raw) else {
             return Ok(());
         };
@@ -329,10 +320,9 @@ proptest! {
 // ---------------------------------------------------------------------------
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 48, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 16, failure_persistence: None, ..ProptestConfig::default() })]
     #[test]
     fn prop_partial_signature_forgery_is_rejected(
-        variant in 0usize..6usize,
         ed_bits in proptest::collection::vec(0usize..(ED25519_SIGNATURE_LEN * 8), 1..=8usize),
         ml_bits in proptest::collection::vec(0usize..(MLDSA65_SIGNATURE_LEN * 8), 1..=8usize),
         ed_rand in proptest::collection::vec(any::<u8>(), ED25519_SIGNATURE_LEN),
@@ -347,20 +337,20 @@ proptest! {
 
         let ed = 1..1 + ED25519_SIGNATURE_LEN;
         let ml = 1 + ED25519_SIGNATURE_LEN..;
-        let mut w = fix.sig_a.clone();
-        match variant {
-            0 => flip(&mut w[ml.clone()], ml_bits),
-            1 => flip(&mut w[ed.clone()], ed_bits),
-            2 => w[ml.clone()].copy_from_slice(&ml_rand),
-            3 => w[ed.clone()].copy_from_slice(&ed_rand),
-            4 => w[ed.clone()].copy_from_slice(&fix.sig_b[ed.clone()]),
-            _ => w[ml.clone()].copy_from_slice(&fix.sig_b[ml.clone()]),
+        for variant in 0..6 {
+            let mut w = fix.sig_a.clone();
+            match variant {
+                0 => flip(&mut w[ml.clone()], ml_bits.iter().copied()),
+                1 => flip(&mut w[ed.clone()], ed_bits.iter().copied()),
+                2 => w[ml.clone()].copy_from_slice(&ml_rand),
+                3 => w[ed.clone()].copy_from_slice(&ed_rand),
+                4 => w[ed.clone()].copy_from_slice(&fix.sig_b[ed.clone()]),
+                _ => w[ml.clone()].copy_from_slice(&fix.sig_b[ml.clone()]),
+            }
+            let forged = HybridSignature::from_bytes(&w)
+                .is_ok_and(|s| fix.vk.verify(&fix.sig_ctx, &fix.msg_a, &s).is_ok());
+            prop_assert!(!forged, "forgery variant {} verified", variant);
         }
-
-        let forged = HybridSignature::from_bytes(&w)
-            .map(|s| fix.vk.verify(&fix.sig_ctx, &fix.msg_a, &s).is_ok())
-            .unwrap_or(false);
-        prop_assert!(!forged);
     }
 }
 
@@ -395,153 +385,111 @@ proptest! {
 
 struct Codec {
     name: &'static str,
-    wire: Vec<u8>,
-    decode: fn(&[u8]) -> Option<Vec<u8>>,
-    roundtrip: bool,
-}
-
-macro_rules! rt {
-    ($f:ident, $t:ty) => {
-        fn $f(b: &[u8]) -> Option<Vec<u8>> {
-            <$t>::from_bytes(b).ok().map(|v| v.to_bytes())
-        }
-    };
-    ($f:ident, $t:ty, secret) => {
-        fn $f(b: &[u8]) -> Option<Vec<u8>> {
-            <$t>::from_bytes(b)
-                .ok()
-                .map(|v| v.to_bytes().expose().to_vec())
-        }
-    };
-    ($f:ident, $t:ty, kdf) => {
-        fn $f(b: &[u8]) -> Option<Vec<u8>> {
-            <$t>::from_bytes(b).ok().map(|v| v.to_bytes().to_vec())
-        }
-    };
-}
-
-rt!(rt_envelope, CipherEnvelope);
-rt!(rt_account_wrap, AccountWrap);
-rt!(rt_device_unlock, DeviceUnlockRecord);
-rt!(rt_sealed_session, SealedSessionBlob);
-rt!(rt_kdf_params, KdfParams, kdf);
-rt!(rt_kem_public, XWingPublicKey);
-rt!(rt_kem_ciphertext, XWingCiphertext);
-rt!(rt_verifying_key, HybridVerifyingKey);
-rt!(rt_signature, HybridSignature);
-rt!(rt_server_setup, OpaqueServerSetup, secret);
-rt!(rt_server_record, OpaqueServerRecord, secret);
-rt!(rt_reg_start, HybridRegistrationStart);
-rt!(rt_reg_response, HybridRegistrationResponse);
-rt!(rt_reg_finish, HybridRegistrationFinish, secret);
-rt!(rt_login_start, HybridLoginStart);
-rt!(rt_login_response, HybridLoginResponse);
-rt!(rt_login_finish, HybridLoginFinish);
-rt!(rt_login_confirmed, HybridLoginConfirmed);
-
-fn probe_session_blob(b: &[u8]) -> Option<Vec<u8>> {
-    let _ = SessionBlob::open_bytes(b, ACCOUNT, u64::MAX);
-    None
+    wire: &'static [u8],
+    /// Decode, then encode the result again.
+    recode: fn(&[u8]) -> Option<Vec<u8>>,
 }
 
 macro_rules! codec {
-    ($name:literal, $wire:expr, $decode:path, $rt:expr) => {
+    ($t:ident, $wire:expr) => {
+        codec!($t, $wire, |v| v.to_bytes())
+    };
+    ($t:ident, $wire:expr, |$v:ident| $encode:expr) => {
         Codec {
-            name: $name,
+            name: stringify!($t),
             wire: $wire,
-            decode: $decode,
-            roundtrip: $rt,
+            recode: |b| $t::from_bytes(b).ok().map(|$v| $encode),
         }
     };
 }
 
-#[rustfmt::skip]
-fn codecs() -> &'static [Codec] {
-    static CODECS: OnceLock<Vec<Codec>> = OnceLock::new();
-    CODECS.get_or_init(|| {
-        let f = fixture();
-        let list = vec![
-            codec!("CipherEnvelope", f.env_wire.clone(), rt_envelope, true),
-            codec!("AccountWrap", f.account_wrap.clone(), rt_account_wrap, true),
-            codec!("DeviceUnlockRecord", f.device_unlock.clone(), rt_device_unlock, true),
-            codec!("SealedSessionBlob", f.sealed_session.clone(), rt_sealed_session, true),
-            codec!("SessionBlob", f.session_blob.clone(), probe_session_blob, false),
-            codec!("KdfParams", f.kdf_params.clone(), rt_kdf_params, true),
-            codec!("XWingPublicKey", f.kem_pk.to_bytes(), rt_kem_public, true),
-            codec!("XWingCiphertext", f.kem_ct.to_bytes(), rt_kem_ciphertext, true),
-            codec!("HybridVerifyingKey", f.vk.to_bytes(), rt_verifying_key, true),
-            codec!("HybridSignature", f.sig_a.clone(), rt_signature, true),
-            codec!("OpaqueServerSetup", f.setup.clone(), rt_server_setup, true),
-            codec!("OpaqueServerRecord", f.record.clone(), rt_server_record, true),
-            codec!("HybridRegistrationStart", f.reg_start.clone(), rt_reg_start, true),
-            codec!("HybridRegistrationResponse", f.reg_response.clone(), rt_reg_response, true),
-            codec!("HybridRegistrationFinish", f.reg_finish.clone(), rt_reg_finish, true),
-            codec!("HybridLoginStart", f.login_start.clone(), rt_login_start, true),
-            codec!("HybridLoginResponse", f.login_response.clone(), rt_login_response, true),
-            codec!("HybridLoginFinish", f.login_finish.clone(), rt_login_finish, true),
-            codec!("HybridLoginConfirmed", f.login_confirmed.clone(), rt_login_confirmed, true),
-        ];
-        for c in &list {
-            let re = (c.decode)(&c.wire);
-            if c.roundtrip {
-                assert_eq!(
-                    re.expect("valid fixture wire must decode"),
-                    c.wire,
-                    "{} did not re-encode canonically",
-                    c.name
-                );
-            } else {
-                assert!(re.is_none(), "{} must not re-encode", c.name);
-            }
-        }
-        list
-    })
+fn codecs() -> Vec<Codec> {
+    static RAW: OnceLock<[Vec<u8>; 3]> = OnceLock::new();
+    let f = fixture();
+    let [kem_pk, kem_ct, vk] =
+        RAW.get_or_init(|| [f.kem_pk.to_bytes(), f.kem_ct.to_bytes(), f.vk.to_bytes()]);
+    vec![
+        codec!(CipherEnvelope, &f.env_wire),
+        codec!(AccountWrap, &f.account_wrap),
+        codec!(DeviceUnlockRecord, &f.device_unlock),
+        codec!(SealedSessionBlob, &f.sealed_session),
+        codec!(KdfParams, &f.kdf_params, |v| v.to_bytes().to_vec()),
+        codec!(XWingPublicKey, kem_pk),
+        codec!(XWingCiphertext, kem_ct),
+        codec!(HybridVerifyingKey, vk),
+        codec!(HybridSignature, &f.sig_a),
+        codec!(OpaqueServerSetup, &f.setup, |v| v
+            .to_bytes()
+            .expose()
+            .to_vec()),
+        codec!(OpaqueServerRecord, &f.record, |v| v
+            .to_bytes()
+            .expose()
+            .to_vec()),
+        codec!(HybridRegistrationStart, &f.reg_start),
+        codec!(HybridRegistrationResponse, &f.reg_response),
+        codec!(HybridRegistrationFinish, &f.reg_finish, |v| v
+            .to_bytes()
+            .expose()
+            .to_vec()),
+        codec!(HybridLoginStart, &f.login_start),
+        codec!(HybridLoginResponse, &f.login_response),
+        codec!(HybridLoginFinish, &f.login_finish),
+        codec!(HybridLoginConfirmed, &f.login_confirmed),
+        Codec {
+            name: "SessionBlob",
+            wire: &f.session_blob,
+            recode: |b| {
+                let (key, meta) = SessionBlob::open_bytes(b, ACCOUNT, 1_500).ok()?;
+                let blob = SessionBlob::export(&key, &meta).unwrap();
+                Some(blob.expose_bytes().to_vec())
+            },
+        },
+    ]
+}
+
+#[test]
+fn every_decoder_accepts_and_reproduces_its_valid_encoding() {
+    for c in codecs() {
+        assert_eq!((c.recode)(c.wire).as_deref(), Some(c.wire), "{}", c.name);
+    }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 512, failure_persistence: None, ..ProptestConfig::default() })]
     #[test]
     fn prop_decoders_never_panic_and_accept_only_canonical_bytes(
-        idx in any::<usize>(),
-        kind in 0usize..5usize,
-        bits in proptest::collection::vec(any::<usize>(), 1..=8usize),
-        rnd in proptest::collection::vec(any::<u8>(), 1..=520usize),
+        kind in 0..7,
+        at in any::<usize>(),
+        bits in proptest::collection::vec(any::<usize>(), 1..=4usize),
+        rnd in proptest::collection::vec(any::<u8>(), 0..=512usize),
     ) {
-        let list = codecs();
-        let codec = &list[idx % list.len()];
-        let mut m = codec.wire.clone();
-        let len = m.len();
-        match kind {
-            0 => {
-                let mut set = BTreeSet::new();
-                for b in bits.iter().take(4) {
-                    if len > 0 {
-                        set.insert(b % (len * 8));
-                    }
+        for codec in codecs() {
+            let mut m = codec.wire.to_vec();
+            let head = rnd.len().min(8);
+            match kind {
+                0 => flip(&mut m, bits.iter().copied()),
+                1 => m.truncate(at % m.len()),
+                2 => {
+                    let tail = m.split_off(at % m.len());
+                    m.extend(&rnd[..head]);
+                    m.extend(tail);
                 }
-                for p in set {
-                    m[p / 8] ^= 1 << (p % 8);
+                3 => m[..head].copy_from_slice(&rnd[..head]),
+                4 => m.extend(&rnd[..head]),
+                5 => {
+                    // Spell a leading CBOR array/integer head in two bytes
+                    // instead of one: same meaning, not canonical.
+                    let pos = at % 2;
+                    let small = m[pos] & 0x1f;
+                    m[pos] = (m[pos] & 0xe0) | 0x18;
+                    m.insert(pos + 1, small);
                 }
+                _ => m.clone_from(&rnd),
             }
-            1 => m.truncate(bits[0] % (len + 1)),
-            2 => {
-                let pos = bits[0] % (len + 1);
-                let ins: Vec<u8> = rnd.iter().take(8).copied().collect();
-                m.splice(pos..pos, ins);
+            if let Some(again) = (codec.recode)(&m) {
+                prop_assert_eq!(again, m, "{} accepted non-canonical bytes", codec.name);
             }
-            3 => {
-                let n = (1 + bits[0] % 8).min(len).min(rnd.len());
-                m[..n].copy_from_slice(&rnd[..n]);
-            }
-            _ => {
-                let n = bits[0] % 513;
-                m = (0..n).map(|i| rnd[i % rnd.len()]).collect();
-            }
-        }
-
-        let decoded = (codec.decode)(&m);
-        if codec.roundtrip && let Some(re) = decoded {
-            prop_assert_eq!(re, m, "non-canonical re-encode for {}", codec.name);
         }
     }
 }
