@@ -1,0 +1,42 @@
+# `pk-core` Cryptographic Test Vectors
+
+Published Known-Answer Test (KAT) vectors and pinned format vectors used by `pk-crypto`.
+Every published vector file is extracted directly from its authoritative source without modifying expected outputs.
+
+## Files & Sources
+
+### 1. `xwing_draft.json`
+- **Algorithm:** X-Wing Hybrid KEM (`X25519 + ML-KEM-768`)
+- **Source URL:** `https://github.com/dconnolly/draft-connolly-cfrg-xwing-kem/blob/984c2f7a93b8f8d8f8073ebb53f9f4ce50b5babd/spec/test-vectors.json`
+- **Version / Commit:** `draft-connolly-cfrg-xwing-kem` commit `984c2f7a93b8f8d8f8073ebb53f9f4ce50b5babd`
+- **Subsetting:** None — includes all 3 published test vectors (`seed`, `sk`, `pk`, `eseed`, `ct`, `ss`).
+
+### 2. `acvp_ml_kem_768.json`
+- **Algorithm:** ML-KEM-768 (NIST FIPS 203)
+- **Source URL:** `https://github.com/usnistgov/ACVP-Server/tree/v1.1.0.44/gen-val/json-files`
+- **Version / Tag:** NIST `ACVP-Server` `v1.1.0.44` (`ML-KEM-keyGen-FIPS203` and `ML-KEM-encapDecap-FIPS203`)
+- **Subsetting:**
+  - `keyGen` (`tgId = 2`, `ML-KEM-768`): `tcId` 26, 27, 28 (3 cases)
+  - `encapsulation` (`tgId = 2`, `ML-KEM-768`): `tcId` 26, 27, 28 (3 cases)
+  - `decapsulation` (`tgId = 5`, `ML-KEM-768`): `tcId` 86, 87, 88, 89 (4 cases)
+  - `encapsulationKeyCheck` (`tgId = 10`, `ML-KEM-768`): 2 passing and 2 failing modulus-check cases
+
+### 3. `acvp_ml_dsa_65.json`
+- **Algorithm:** ML-DSA-65 (NIST FIPS 204)
+- **Source URL:** `https://github.com/usnistgov/ACVP-Server/tree/v1.1.0.44/gen-val/json-files`
+- **Version / Tag:** NIST `ACVP-Server` `v1.1.0.44` (`ML-DSA-keyGen-FIPS204`, `ML-DSA-sigGen-FIPS204`, `ML-DSA-sigVer-FIPS204`)
+- **Subsetting:**
+  - `keyGen` (`tgId = 2`, `ML-DSA-65`): `tcId` 26, 27, 28 (3 cases)
+  - `sigGenDeterministic` (`tgId = 3`, `ML-DSA-65`, external pure, deterministic): 2 smallest-message cases
+  - `sigGenHedged` (`tgId = 15`, `ML-DSA-65`, external pure, hedged with explicit `rnd`): 2 smallest-message cases
+  - `sigVer` (`tgId = 3`, `ML-DSA-65`, external pure): 3 passing cases (`tcId` 32, 43, 44) and 4 failing cases (`tcId` 31, 33, 40, 41 — including empty context and max 255-byte context)
+
+### 4. `ed25519_rfc8032_and_strict.json`
+- **Algorithm:** Ed25519 (RFC 8032) + strict verification edge cases
+- **Sources:**
+  - RFC 8032 Section 7.1 (`https://www.rfc-editor.org/rfc/rfc8032.txt`, January 2017): all 5 Ed25519 vectors (`TEST 1`, `TEST 2`, `TEST 3`, `TEST 1024`, `TEST SHA(abc)`).
+  - C2SP CCTV `ed25519vectors` (`https://github.com/C2SP/CCTV/blob/5ea85644bd035c555900a2f707f7e4c31ea65ced/ed25519vectors/ed25519vectors.json`, commit `5ea85644bd035c555900a2f707f7e4c31ea65ced`): 8 selected vectors (`#305` canonical valid; `#303` `low_order_A`; `#304` `low_order_R`; `#302` `low_order_A + low_order_R`; `#307` `low_order_A + non_canonical_A`; `#316` `low_order_R + non_canonical_R`; `#324` `low_order_A + low_order_R + non_canonical_A + non_canonical_R`; `#6` `low_order_residue`).
+
+### 5. `pk_hybrid_sig_v1_golden.json`
+- **Algorithm:** `pk` Hybrid Signature Suite v1 (`suite_id = 1`, `Ed25519 + ML-DSA-65`)
+- **Provenance:** Independently generated outside `pk-crypto` using OpenSSL 3.5.5 (`EVP_PKEY_ML_DSA_65`, `deterministic:1`, `context-string:pk-hybrid-sig-v1`), Python `cryptography` 46.0.5 (`Ed25519PrivateKey`), and Python `hashlib.sha512`, seeded from RFC 8032 `TEST 1` (`ed25519_seed`) and NIST ACVP `ML-DSA-keyGen-FIPS204` `tcId = 26` (`mldsa65_seed`). Pins `verifying_key`, `pk_hash`, `message_representative` (`M'`), and the deterministic v1 wire `signature`.
