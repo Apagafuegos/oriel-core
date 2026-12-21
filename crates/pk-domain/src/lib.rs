@@ -7,6 +7,7 @@ mod error;
 mod secret;
 
 pub mod generator;
+pub mod import;
 pub mod models;
 pub mod strength;
 pub mod totp;
