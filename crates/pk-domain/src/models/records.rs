@@ -138,9 +138,14 @@ impl Collection {
 }
 
 impl Send {
-    /// Decode a Send, refusing a `schema_version` this build cannot read.
+    /// Decode a Send, refusing a `schema_version` this build cannot read in
+    /// either the record or its nested content.
     pub fn from_json(bytes: &[u8]) -> Result<Self, DomainError> {
-        codec::from_json(bytes, SEND_SCHEMA_VERSION)
+        let send: Self = codec::from_json(bytes, SEND_SCHEMA_VERSION)?;
+        match send.content.schema_version {
+            1..=SEND_CONTENT_SCHEMA_VERSION => Ok(send),
+            version => Err(DomainError::UnsupportedSchemaVersion(version)),
+        }
     }
 
     /// Encode the Send into a zeroizing buffer.

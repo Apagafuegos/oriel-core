@@ -84,7 +84,11 @@ fn data_json(kind: &str, plain: &str, secret: &str) -> Value {
                 "username": format!("{plain} user"),
                 "password": secret,
                 "password_changed_at": 1_700_000_000_001_i64,
-                "uris": [{"uri": format!("{plain} https://example.test"), "match_rule": "host"}],
+                "uris": [{
+                    "uri": format!("{plain} https://example.test"),
+                    "match_rule": "host",
+                    "future_field": future_field(secret),
+                }],
                 "totp": secret,
                 "passkeys": [{
                     "credential_id": format!("{plain} credential"),
@@ -224,6 +228,57 @@ fn every_item_type_survives_encryption_and_decryption() {
     }
 }
 
+/// A field whose wire name changed would land in `extra` and still round-trip,
+/// so check that no known field ends up there.
+#[test]
+fn every_known_field_is_recognized() {
+    fn strip_future(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                map.remove("future_field");
+                map.values_mut().for_each(strip_future);
+            }
+            Value::Array(items) => items.iter_mut().for_each(strip_future),
+            _ => {}
+        }
+    }
+
+    let mut json = item_json("login", "v1", "v1");
+    json["deleted_at"] = json!(1_700_000_000_006_i64);
+    strip_future(&mut json);
+    let item = round_trip!(VaultItem, json);
+    assert!(item.extra.is_empty());
+    assert!(item.fields.iter().all(|field| field.extra.is_empty()));
+    assert!(item.attachments[0].extra.is_empty());
+    assert!(item.password_history[0].extra.is_empty());
+
+    let folder = json!({
+        "schema_version": 1, "item_version": 1, "created_at": 0, "updated_at": 0, "name": "n",
+    });
+    assert!(round_trip!(Folder, folder.clone()).extra.is_empty());
+    assert!(round_trip!(Collection, folder).extra.is_empty());
+
+    for body in [
+        json!({"text": {"text": "t", "hidden": true}}),
+        json!({"file": {"file_name": "f", "size": 1}}),
+    ] {
+        let send = round_trip!(
+            Send,
+            json!({
+                "schema_version": 1, "item_version": 1, "created_at": 0, "updated_at": 0,
+                "notes": "n", "key": "k", "max_access_count": 1, "expires_at": 0,
+                "disabled": true, "hide_owner": true,
+                "content": {"schema_version": 1, "name": "n", "body": body},
+            })
+        );
+        assert!(send.extra.is_empty() && send.content.extra.is_empty());
+        assert!(match &send.content.body {
+            SendBody::Text(text) => text.extra.is_empty(),
+            SendBody::File(file) => file.extra.is_empty(),
+        });
+    }
+}
+
 #[test]
 fn unknown_item_type_is_preserved() {
     let json = json!({
@@ -311,6 +366,14 @@ fn newer_schema_versions_are_refused() {
         });
         assert_eq!(
             Send::from_json(send.to_string().as_bytes()).unwrap_err(),
+            DomainError::UnsupportedSchemaVersion(version)
+        );
+
+        let mut newer_content = send.clone();
+        newer_content["schema_version"] = json!(1);
+        newer_content["content"]["schema_version"] = json!(version);
+        assert_eq!(
+            Send::from_json(newer_content.to_string().as_bytes()).unwrap_err(),
             DomainError::UnsupportedSchemaVersion(version)
         );
 

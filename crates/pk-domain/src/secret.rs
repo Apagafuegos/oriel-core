@@ -175,6 +175,8 @@ mod tests {
         assert_eq!(format!("{sample:?}"), "Sample { .. }");
         assert_eq!(format!("{:?}", sample.extra), "Extra { .. }");
         assert_eq!(format!("{:?}", sample.password), "SecretString { .. }");
+        let unknown: SecretValue = serde_json::from_slice(json).unwrap();
+        assert_eq!(format!("{unknown:?}"), "SecretValue { .. }");
     }
 
     #[test]

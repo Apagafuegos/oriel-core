@@ -115,10 +115,8 @@ pub struct PasswordHistoryEntry {
 redacted_debug!(PasswordHistoryEntry);
 
 /// The type-specific content of an item.
-///
-/// `Identity` is much larger than the other variants, but the wire and Rust
-/// shapes are part of the permanent record format, so the enum keeps the
-/// structs inline instead of boxing them.
+// Items are decrypted one at a time, so a few hundred unused bytes per login
+// matter less than callers having to unbox `Identity`.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, PartialEq)]
 pub enum ItemData {
@@ -183,21 +181,17 @@ impl<'de> Deserialize<'de> for ItemData {
                 let key: String = map
                     .next_key()?
                     .ok_or_else(|| de::Error::custom("missing item type"))?;
-                let value = if key == "login" {
-                    ItemData::Login(map.next_value()?)
-                } else if key == "api_key" {
-                    ItemData::ApiKey(map.next_value()?)
-                } else if key == "payment_card" {
-                    ItemData::PaymentCard(map.next_value()?)
-                } else if key == "identity" {
-                    ItemData::Identity(map.next_value()?)
-                } else if key == "secure_note" {
-                    ItemData::SecureNote(map.next_value()?)
-                } else if key == "ssh_key" {
-                    ItemData::SshKey(map.next_value()?)
-                } else {
-                    let value = map.next_value::<SecretValue>()?;
-                    ItemData::Unknown { kind: key, value }
+                let value = match key.as_str() {
+                    "login" => ItemData::Login(map.next_value()?),
+                    "api_key" => ItemData::ApiKey(map.next_value()?),
+                    "payment_card" => ItemData::PaymentCard(map.next_value()?),
+                    "identity" => ItemData::Identity(map.next_value()?),
+                    "secure_note" => ItemData::SecureNote(map.next_value()?),
+                    "ssh_key" => ItemData::SshKey(map.next_value()?),
+                    _ => ItemData::Unknown {
+                        value: map.next_value()?,
+                        kind: key,
+                    },
                 };
                 if map.next_key::<de::IgnoredAny>()?.is_some() {
                     return Err(de::Error::custom("more than one item type"));
