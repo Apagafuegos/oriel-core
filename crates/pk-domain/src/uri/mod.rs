@@ -11,6 +11,7 @@ mod equivalents;
 // the `match.rs` name this crate's URI layout uses.
 #[path = "match.rs"]
 mod matcher;
+mod suffix;
 
 pub use domain::{ParsedUri, parse_uri, registrable_domain};
 pub use equivalents::EquivalentDomains;
