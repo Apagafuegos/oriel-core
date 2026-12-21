@@ -55,3 +55,24 @@ Every published vector file is extracted directly from its authoritative source 
       python3 test-vectors/generate_key_hierarchy_vectors.py \
       --output test-vectors/pk_key_hierarchy_v1_golden.json
   ```
+
+### 7. `opaque_rfc9807_ristretto255.json`
+- **Algorithm:** OPAQUE-3DH (`ristretto255-SHA512`, `HKDF-SHA-512`, `HMAC-SHA-512`, `SHA-512`, `Identity` KSF [test-only], `ristretto255`)
+- **Source URL:** `https://www.rfc-editor.org/rfc/rfc9807.txt`
+- **Version:** RFC 9807 (July 2025)
+- **Subsetting:** All three Ristretto255-SHA512 / Ristretto255 vectors from Appendix C:
+  - `C.1.1` (Real Test Vector 1, default/empty custom identities)
+  - `C.1.2` (Real Test Vector 2, custom `client_identity` = `"alice"`, `server_identity` = `"bob"`)
+  - `C.2.1` (Fake Test Vector 1, unknown account `KE2` response)
+
+### 8. `pk_opaque_hybrid_v1_golden.json`
+- **Algorithms & Formats:**
+  - `pk` hybrid `OPAQUE + ML-KEM-768` v1 login context (`37 B`), `transcript_hash` (`SHA-512`), `HKDF-SHA-512` `prk`, `combined_session_key` (`32 B`), `client_confirm_key` (`64 B`), `server_confirm_key` (`64 B`), `client_confirm` (`64 B`), `server_confirm` (`64 B`)
+  - Deterministic `fake_kdf_params` PRF examples for both `default` and `constrained` profiles
+  - All 9 deterministic RFC 8949 CBOR v1 wire/record encodings (`OpaqueServerSetup`, `OpaqueServerRecord`, `HybridRegistrationStart`, `HybridRegistrationResponse`, `HybridRegistrationFinish`, `HybridLoginStart`, `HybridLoginResponse`, `HybridLoginFinish`, `HybridLoginConfirmed`)
+- **Provenance & Re-running:** Independently computed outside `pk-crypto` by [`generate_opaque_hybrid_vectors.py`](generate_opaque_hybrid_vectors.py) using only Python stdlib (`hashlib`, `hmac`, `struct`, `json`) and a standalone RFC 8949 deterministic CBOR encoder, seeded exclusively from published RFC 9807 Appendix C.1.2 OPAQUE outputs and NIST ACVP-Server `v1.1.0.44` `ML-KEM-768` `encapsulation` `tcId = 26`.
+- **How to regenerate:**
+  ```bash
+  uv run --no-project python3 test-vectors/generate_opaque_hybrid_vectors.py \
+      --output test-vectors/pk_opaque_hybrid_v1_golden.json
+  ```
