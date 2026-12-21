@@ -1,0 +1,15 @@
+# Rust build outputs and locally installed helper tools (target/tools)
+/target/
+
+# WASM / JS binding build outputs
+/pkg/
+node_modules/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
