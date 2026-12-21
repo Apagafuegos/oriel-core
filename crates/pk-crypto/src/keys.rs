@@ -118,6 +118,12 @@ impl SecretVec {
         self.bytes.len()
     }
 
+    /// Allocated capacity, used by tests to prove a buffer never reallocated.
+    #[cfg(test)]
+    pub(crate) const fn capacity(&self) -> usize {
+        self.bytes.capacity()
+    }
+
     /// Returns `true` if the secret buffer is empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {

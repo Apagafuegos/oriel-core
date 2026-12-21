@@ -17,8 +17,21 @@
 //!    folding, or compatibility folding, and verifies the normalized UTF-8
 //!    length does not exceed [`MAX_PASSWORD_BYTES`].
 //! 5. Deliberately accepts unassigned code points (`Cn`) and ZWJ emoji
-//!    sequences unchanged so passwords created on newer OS Unicode versions
-//!    never lock users out on older clients.
+//!    sequences unchanged, so an older client does not refuse a password that
+//!    contains newer characters.
+//!
+//! Unicode only guarantees stable NFC output for *assigned* characters. If a
+//! later Unicode version gives a formerly unassigned character a decomposition
+//! or combining class, upgrading `unicode-normalization` can change the
+//! normalized form of a password containing it. Treat a Unicode table upgrade
+//! as a compatibility change.
+//!
+//! # Password Memory Hygiene
+//!
+//! The normalized output buffer is reserved at its maximum size up front, so
+//! it never reallocates and leaves an unwiped copy behind. The small lookahead
+//! buffers inside `unicode-normalization` cannot be wiped from here, and the
+//! caller owns (and must wipe) the raw input string.
 //!
 //! # Argon2id Memory Wiping
 //!
@@ -135,7 +148,9 @@ impl MasterPassword {
             }
         }
 
-        let mut buf = Zeroizing::new(Vec::with_capacity(raw.len()));
+        // NFC can lengthen the input, so reserve the maximum: growing the
+        // buffer would free a partial copy of the password without wiping it.
+        let mut buf = Zeroizing::new(Vec::with_capacity(MAX_PASSWORD_BYTES));
         let mut utf8 = [0u8; 4];
         for ch in raw.chars().map(map_non_ascii_space).nfc() {
             let encoded = ch.encode_utf8(&mut utf8).as_bytes();
@@ -549,6 +564,18 @@ mod tests {
             MasterPassword::new(&expanding),
             Err(CryptoError::InvalidPassword(_))
         ));
+    }
+
+    #[test]
+    fn normalization_that_lengthens_the_password_never_reallocates_the_buffer() {
+        // 256 * 3 = 768 raw bytes become 256 * 4 = 1,024 normalized bytes.
+        let expanding: String = core::iter::repeat_n('\u{FB1D}', 256).collect();
+        let password = MasterPassword::new(&expanding).unwrap();
+        assert_eq!(password.as_bytes().len(), MAX_PASSWORD_BYTES);
+
+        for pw in [password, MasterPassword::new("short").unwrap()] {
+            assert_eq!(pw.normalized.capacity(), MAX_PASSWORD_BYTES);
+        }
     }
 
     #[test]

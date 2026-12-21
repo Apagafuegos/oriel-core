@@ -1040,6 +1040,92 @@ fn session_blob_and_sealed_session_blob_lifecycle_expiry_swap_and_strict_codec()
     ));
 }
 
+#[test]
+fn every_seal_draws_a_fresh_salt_for_the_same_password() {
+    let pw = MasterPassword::new("correct-horse-battery-staple").unwrap();
+    let uk = UserKey::random().unwrap();
+    let seal = || DeviceUnlockRecord::seal(&pw, floor_kdf_params(), "acct-1", "dev-1", &uk);
+    assert_ne!(seal().unwrap().salt(), seal().unwrap().salt());
+}
+
+#[test]
+fn compatibility_characters_are_not_folded() {
+    // NFKC would turn each of these into its plain ASCII counterpart.
+    for (compat, plain) in [
+        ("\u{FB01}sh", "fish"),
+        ("\u{FF21}BC", "ABC"),
+        ("x\u{00B2}", "x2"),
+    ] {
+        assert_ne!(
+            MasterPassword::new(compat).unwrap(),
+            MasterPassword::new(plain).unwrap()
+        );
+    }
+}
+
+type Decode<'a> = dyn Fn(&[u8]) -> Result<(), CryptoError> + 'a;
+
+#[test]
+fn records_reject_non_minimal_heads_and_wrong_element_counts() {
+    let pw = MasterPassword::new("correct-horse-battery-staple").unwrap();
+    let uk = UserKey::random().unwrap();
+    let wk = WrappingKey::random().unwrap();
+    let meta = SessionMetadata {
+        account_id: "acct-1".to_owned(),
+        created_at_unix: 1000,
+        expires_at_unix: 2000,
+        auth_epoch: 1,
+    };
+    let device = DeviceUnlockRecord::seal(&pw, floor_kdf_params(), "acct-1", "dev-1", &uk)
+        .unwrap()
+        .to_bytes();
+    let sealed = SealedSessionBlob::seal(&uk, &meta, &wk).unwrap().to_bytes();
+    let raw = SessionBlob::export(&uk, &meta)
+        .unwrap()
+        .expose_bytes()
+        .to_vec();
+
+    // Replace the one-byte array head, leaving every element untouched.
+    let with_head = |wire: &[u8], head: &[u8]| [head, &wire[1..]].concat();
+    let open_raw = |wire: &[u8]| SessionBlob::open_bytes(wire, "acct-1", 1500).map(|_| ());
+
+    // Each head below is non-minimal, or claims one element too many or few.
+    let decoders: [(u8, &[u8], &Decode<'_>); 3] = [
+        (4, &device, &|w| {
+            DeviceUnlockRecord::from_bytes(w).map(|_| ())
+        }),
+        (2, &sealed, &|w| {
+            SealedSessionBlob::from_bytes(w).map(|_| ())
+        }),
+        (6, &raw, &open_raw),
+    ];
+    for (count, wire, decode) in decoders {
+        assert_eq!(wire[0], 0x80 | count);
+        assert!(decode(wire).is_ok());
+        for head in [
+            vec![0x98, count],
+            vec![0x80 | (count + 1)],
+            vec![0x80 | (count - 1)],
+        ] {
+            assert!(
+                matches!(
+                    decode(&with_head(wire, &head)),
+                    Err(CryptoError::MalformedRecord(_))
+                ),
+                "array head {head:02x?} accepted for a {count}-element record"
+            );
+        }
+    }
+
+    // `account_id` text string with a non-minimal length head (0x78 0x06).
+    assert_eq!(raw[2], 0x66);
+    let long_str_head = [&raw[..2], &[0x78, 0x06], &raw[3..]].concat();
+    assert!(matches!(
+        open_raw(&long_str_head),
+        Err(CryptoError::MalformedRecord(_))
+    ));
+}
+
 // ---------------------------------------------------------------------------
 // 6. Memory hygiene: ZeroizeOnDrop + redacted Debug for all new secret types
 // ---------------------------------------------------------------------------

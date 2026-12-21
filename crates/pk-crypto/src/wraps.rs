@@ -71,6 +71,11 @@ pub const DEVICE_UNLOCK_FIELD_PATH: &str = "device-unlock-v1";
 /// Wire record version for [`SessionBlob`].
 pub const SESSION_BLOB_VERSION_V1: u8 = 1;
 
+/// Largest [`SessionBlob`] encoding overhead on top of the `account_id` bytes:
+/// array head (1) + version (1) + `account_id` head (2) + three `u64` fields
+/// (3 * 9) + `user_key` head (2) + `user_key` (32).
+const SESSION_BLOB_MAX_OVERHEAD: usize = 1 + 1 + 2 + 3 * 9 + 2 + KEY_LEN;
+
 /// Wire record version for [`SealedSessionBlob`].
 pub const SEALED_SESSION_BLOB_VERSION_V1: u8 = 1;
 
@@ -464,7 +469,11 @@ impl SessionBlob {
     pub fn export(user_key: &UserKey, metadata: &SessionMetadata) -> Result<Self, CryptoError> {
         metadata.validate()?;
 
-        let mut buf = Zeroizing::new(Vec::with_capacity(64 + metadata.account_id.len()));
+        // Reserve the worst case so the buffer never reallocates and leaves an
+        // unwiped copy behind.
+        let mut buf = Zeroizing::new(Vec::with_capacity(
+            SESSION_BLOB_MAX_OVERHEAD + metadata.account_id.len(),
+        ));
         {
             let mut encoder = minicbor::Encoder::new(&mut *buf);
             let _ = encoder.array(6);
@@ -1166,6 +1175,25 @@ mod tests {
                 actual: KdfId::Argon2id.id(),
             }
         );
+    }
+
+    #[test]
+    fn largest_session_blob_fits_its_reserved_buffer_exactly() {
+        let user_key = UserKey::random().unwrap();
+        let meta = SessionMetadata {
+            account_id: "a".repeat(MAX_IDENTIFIER_LEN),
+            created_at_unix: u64::MAX - 2,
+            expires_at_unix: u64::MAX,
+            auth_epoch: u64::MAX,
+        };
+        let blob = SessionBlob::export(&user_key, &meta).unwrap();
+        let reserved = SESSION_BLOB_MAX_OVERHEAD + MAX_IDENTIFIER_LEN;
+        assert_eq!(blob.encoded.len(), reserved);
+        assert_eq!(blob.encoded.capacity(), reserved);
+
+        let (opened_key, opened_meta) = blob.open(&meta.account_id, u64::MAX - 1).unwrap();
+        assert_eq!(opened_key, user_key);
+        assert_eq!(opened_meta, meta);
     }
 
     #[test]
