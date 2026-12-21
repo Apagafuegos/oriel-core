@@ -1,6 +1,9 @@
 # Rust build outputs and locally installed helper tools (target/tools)
 /target/
 
+# Explicitly track Cargo.lock even if a user's global gitignore ignores *.lock
+!Cargo.lock
+
 # WASM / JS binding build outputs
 /pkg/
 node_modules/
