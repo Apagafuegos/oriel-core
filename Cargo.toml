@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/pk-crypto",
+    "crates/pk-domain",
+    "crates/pk-store",
+    "crates/pk-ipc-proto",
+    "crates/pk-wasm",
+    "crates/pk-uniffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99.1"
+publish = false
+
+[workspace.dependencies]
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+getrandom = { version = "0.4.4", default-features = false }
+libc = "0.2.192"
+minicbor = { version = "2.3.1", default-features = false, features = ["alloc"] }
+subtle = { version = "2.6.1", default-features = false }
+thiserror = "2.0.21"
+windows-sys = { version = "0.61.2", features = ["Win32_System_Memory"] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc", "derive"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
