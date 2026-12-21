@@ -207,6 +207,15 @@ define_key_type!(
     WrappingKey
 );
 
+impl WrappingKey {
+    /// Construct a [`WrappingKey`] directly from a zeroizing [`SecretBytes`]
+    /// buffer without introducing an intermediate unwiped stack copy.
+    #[must_use]
+    pub(crate) const fn from_secret_bytes(inner: SecretBytes<KEY_LEN>) -> Self {
+        Self { inner }
+    }
+}
+
 define_key_type!(
     /// Random 256-bit per-item Data Encryption Key (`DEK`).
     ItemDek

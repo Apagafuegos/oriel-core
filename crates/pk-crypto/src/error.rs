@@ -48,4 +48,33 @@ pub enum CryptoError {
     /// OS memory allocation failed for a key arena.
     #[error("key arena allocation failed")]
     AllocationFailed,
+
+    /// Public key failed structural or mathematical validation (for example,
+    /// ML-KEM-768 modulus check or small-order/non-canonical Ed25519 point).
+    #[error("invalid public key: {0}")]
+    InvalidPublicKey(&'static str),
+
+    /// Hybrid signature key or signature carries an unknown suite identifier.
+    #[error("unsupported hybrid signature suite: {0}")]
+    UnsupportedSignatureSuite(u8),
+
+    /// Caller-supplied domain context or KDF purpose label was empty or
+    /// exceeded the maximum permitted length.
+    #[error("invalid domain context: {0}")]
+    InvalidContext(&'static str),
+
+    /// Hybrid signature verification failed.
+    ///
+    /// Intentionally opaque: callers cannot distinguish which component
+    /// signature (Ed25519 vs ML-DSA-65) failed verification.
+    #[error("signature verification failed")]
+    SignatureVerificationFailed,
+
+    /// Signature generation failed (for example, CSPRNG or signing loop failure).
+    #[error("signing failed")]
+    SigningFailed,
+
+    /// Key derivation failed (for example, invalid HKDF output length).
+    #[error("key derivation failed")]
+    KeyDerivationFailed,
 }

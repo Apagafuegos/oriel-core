@@ -17,12 +17,22 @@ publish = false
 
 [workspace.dependencies]
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize"] }
 getrandom = { version = "0.4.4", default-features = false }
+hkdf = { version = "0.13.0", default-features = false }
+hmac = { version = "0.13.0", default-features = false, features = ["zeroize"] }
 libc = "0.2.192"
 minicbor = { version = "2.3.1", default-features = false, features = ["alloc"] }
+ml-dsa = { version = "0.1.3", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+ml-kem = { version = "0.3.8", default-features = false, features = ["alloc", "hazmat", "zeroize"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+sha2 = { version = "0.11.3", default-features = false, features = ["zeroize"] }
+sha3 = { version = "0.12.0", default-features = false, features = ["zeroize"] }
 subtle = { version = "2.6.1", default-features = false }
 thiserror = "2.0.21"
 windows-sys = { version = "0.61.2", features = ["Win32_System_Memory"] }
+x-wing = { version = "0.1.1", default-features = false, features = ["zeroize"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc", "derive"] }
 
 [workspace.lints.rust]
