@@ -100,7 +100,10 @@ fn a_wrong_password_and_an_unknown_account_look_the_same() {
     let setup = OpaqueServerSetup::generate().unwrap();
     let (account, _) = register(&setup);
     let error = |password, account| {
-        let (state, message) = api::opaque_login_start("jane", password, &kdf()).unwrap();
+        // As a client does: ask first. For an unknown account the server makes up
+        // one of two profiles, and refuses a login with the other.
+        let kdf = setup.login_kdf_params(account, "jane").unwrap().to_bytes();
+        let (state, message) = api::opaque_login_start("jane", password, &kdf).unwrap();
         let (_, response) = answer(&setup, account, &message);
         let error = api::opaque_login_finish(state, &response).unwrap_err();
         assert!(!api::opaque_cancel(state));
