@@ -40,3 +40,18 @@ Every published vector file is extracted directly from its authoritative source 
 ### 5. `pk_hybrid_sig_v1_golden.json`
 - **Algorithm:** `pk` Hybrid Signature Suite v1 (`suite_id = 1`, `Ed25519 + ML-DSA-65`)
 - **Provenance:** Independently generated outside `pk-crypto` using OpenSSL 3.5.5 (`EVP_PKEY_ML_DSA_65`, `deterministic:1`, `context-string:pk-hybrid-sig-v1`), Python `cryptography` 46.0.5 (`Ed25519PrivateKey`), and Python `hashlib.sha512`, seeded from RFC 8032 `TEST 1` (`ed25519_seed`) and NIST ACVP `ML-DSA-keyGen-FIPS204` `tcId = 26` (`mldsa65_seed`). Pins `verifying_key`, `pk_hash`, `message_representative` (`M'`), and the deterministic v1 wire `signature`.
+
+### 6. `pk_key_hierarchy_v1_golden.json`
+- **Algorithms & Formats:**
+  - RFC 9106 Section 5.3 Argon2id v19 KAT (`p = 4, T = 32, m = 32 KiB, t = 3, K = 0x03*8, X = 0x04*12`)
+  - Argon2id v19 `default` (`64 MiB, t = 3, p = 4`), `constrained` (`48 MiB, t = 4, p = 1`), and `floor` (`32 MiB, t = 4, p = 1`) profiles + canonical 13-byte `KdfParams` wire encodings
+  - `MasterPassword` normalization vectors (NFC/NFD, non-ASCII `Zs` spaces, case/edge spaces, CJK, ZWJ emoji)
+  - All 5 `UserKey` HKDF-SHA-512 subkeys (`ItemWrapKey`, `LocalDbKey`, `DomainIndexKey`, `ReuseIndexKey`, `HybridKeypairWrapKey`)
+  - `AccountWrap` (`kdf_id = 0`), `DeviceUnlockRecord` (`kdf_id = 1`), `SessionBlob`, and `SealedSessionBlob` (`kdf_id = 0`) deterministic CBOR v1 wire encodings
+- **Provenance & Re-running:** Independently computed outside `pk-crypto` by [`generate_key_hierarchy_vectors.py`](generate_key_hierarchy_vectors.py) using `argon2-cffi` (wrapping the reference C `phc-winner-argon2` library) cross-checked byte-for-byte against OpenSSL (`cryptography.hazmat.primitives.kdf.argon2.Argon2id`), Python stdlib `hashlib`/`hmac`/`unicodedata`, independent HChaCha20 + `cryptography` `ChaCha20Poly1305` (self-tested against `draft-irtf-cfrg-xchacha-03` A.3.1), and a standalone RFC 8949 deterministic CBOR encoder.
+- **How to regenerate:**
+  ```bash
+  uv run --no-project --with argon2-cffi --with cryptography \
+      python3 test-vectors/generate_key_hierarchy_vectors.py \
+      --output test-vectors/pk_key_hierarchy_v1_golden.json
+  ```

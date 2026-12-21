@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "argon2id_rfc9106": {
+    "password_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+    "salt_hex": "02020202020202020202020202020202",
+    "secret_hex": "0303030303030303",
+    "ad_hex": "040404040404040404040404",
+    "memory_kib": 32,
+    "iterations": 3,
+    "parallelism": 4,
+    "tag_len": 32,
+    "expected_tag_hex": "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659"
+  },
+  "password_normalization": [
+    {
+      "name": "nfc_composed",
+      "input": "caf\u00e9 \u00c5ngstr\u00f6m",
+      "normalized_utf8_hex": "636166c3a920c3856e67737472c3b66d"
+    },
+    {
+      "name": "nfd_decomposed_and_non_ascii_spaces",
+      "input": "cafe\u0301\u00a0A\u030angstro\u0308m",
+      "normalized_utf8_hex": "636166c3a920c3856e67737472c3b66d"
+    },
+    {
+      "name": "leading_trailing_and_case",
+      "input": "  PaSsWoRd\u3000",
+      "normalized_utf8_hex": "202050615373576f526420"
+    },
+    {
+      "name": "cjk_and_zwj_emoji",
+      "input": "\u30d1\u30b9\u30ef\u30fc\u30c9\u9375-\ud83d\udc69\u200d\ud83d\udcbb",
+      "normalized_utf8_hex": "e38391e382b9e383afe383bce38389e98db52df09f91a9e2808df09f92bb"
+    }
+  ],
+  "argon2id_profiles": [
+    {
+      "name": "default",
+      "raw_password": "cafe\u0301\u00a0horse-battery-staple",
+      "normalized_password_hex": "636166c3a920686f7273652d626174746572792d737461706c65",
+      "salt_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "memory_kib": 65536,
+      "iterations": 3,
+      "parallelism": 4,
+      "canonical_params_hex": "01000100000000000300000004",
+      "derived_key_hex": "e02c5edbb352bdbe34a9af4f7d48f114e0684a5bc905ceda44e73a8f22c7ce3a"
+    },
+    {
+      "name": "constrained",
+      "raw_password": "cafe\u0301\u00a0horse-battery-staple",
+      "normalized_password_hex": "636166c3a920686f7273652d626174746572792d737461706c65",
+      "salt_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "memory_kib": 49152,
+      "iterations": 4,
+      "parallelism": 1,
+      "canonical_params_hex": "010000c0000000000400000001",
+      "derived_key_hex": "758817e3bd6a48a9c52c17a1c4a94acd05412495c8437e88568e96cceb67e701"
+    },
+    {
+      "name": "floor",
+      "raw_password": "cafe\u0301\u00a0horse-battery-staple",
+      "normalized_password_hex": "636166c3a920686f7273652d626174746572792d737461706c65",
+      "salt_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "memory_kib": 32768,
+      "iterations": 4,
+      "parallelism": 1,
+      "canonical_params_hex": "01000080000000000400000001",
+      "derived_key_hex": "212680016ccb99fcad8556543abf135bc259d2866dba04421a7d2aa18b2ecd71"
+    }
+  ],
+  "user_subkeys": {
+    "user_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "item_wrap_key": "a48f3c3d2d53f5d5e79367fac28a420d3aaee8f1b5006a3cd3ab3d0b4e3fd6ed",
+    "local_db_key": "10c7b5059bef752b930c78f5f11630f3d79b1a72b0cf74f98932f8643eb9820e",
+    "domain_index_key": "07abdcaadca5b3b36f440cad23f5c4b1098b8a44848d9aa117d2ee15edb9fe8e",
+    "reuse_index_key": "8aa3b989a3ade106e0191dce331c38d04c33b6ea96ea478ec3aed8ecb0516cc4",
+    "hybrid_keypair_wrap_key": "dd67d6313da1a72cc5cb17ef17d93159184fd833a29d6abca2fadc42c20e3983"
+  },
+  "account_wrap": {
+    "account_id": "acct-0193a8f0-0000-7000-8000-000000000001",
+    "export_key_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+    "user_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "account_wrap_key_hex": "8f437d81ed070724bf2015a6e66075f358b412b59da4015c7ffe572ce1e91c7d",
+    "dek_hex": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+    "dek_nonce_hex": "707172737475767778797a7b7c7d7e7f8081828384858687",
+    "payload_nonce_hex": "88898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+    "wire_hex": "8201589c870101005818707172737475767778797a7b7c7d7e7f8081828384858687581888898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f583031ae6905e3e434e475f0d2c82436606e008738646d10b7aaa04663c54b3486d996738e25bc7f041f1853dfa9e2dd8752583006be390aa591c11ef96aeb5150b9a628dfacfb8ded92a9262f41ac0d35b6599ba7260d1a90dd823cf9a45c256f7c4d18"
+  },
+  "device_unlock_record": {
+    "account_id": "acct-0193a8f0-0000-7000-8000-000000000001",
+    "device_id": "dev-0193a8f0-0000-7000-8000-000000000099",
+    "raw_password": "cafe\u0301\u3000\ud83d\udd11",
+    "normalized_password_hex": "636166c3a920f09f9491",
+    "memory_kib": 32768,
+    "iterations": 4,
+    "parallelism": 1,
+    "canonical_params_hex": "01000080000000000400000001",
+    "salt_hex": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+    "local_unlock_key_hex": "df6840fb2f056dfde98955e5331e248b2c700522fa2849576a44da09b169e16d",
+    "user_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "dek_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "dek_nonce_hex": "404142434445464748494a4b4c4d4e4f5051525354555657",
+    "payload_nonce_hex": "58595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+    "wire_hex": "84014d010000800000000004000000015820c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf589c870101015818404142434445464748494a4b4c4d4e4f5051525354555657581858595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f58309e95d7d7be2b681d90de3c180d77adb2ccdd4cb9437847645f15c4d23232d63dd92dfac61b6c3d8ae821a1c2196ccd605830a91dda815fd2d83e9c0c5b5e93ebb635dcf6d525404bb327ccdb4028fed5942dd765a8741a1f589d4099973663fb8331"
+  },
+  "session_blob": {
+    "account_id": "acct-0193a8f0-0000-7000-8000-000000000001",
+    "created_at_unix": 1766300000,
+    "expires_at_unix": 1766303600,
+    "auth_epoch": 7,
+    "user_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "wire_hex": "86017829616363742d30313933613866302d303030302d373030302d383030302d3030303030303030303030311a694799601a6947a770075820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+  },
+  "sealed_session_blob": {
+    "account_id": "acct-0193a8f0-0000-7000-8000-000000000001",
+    "wrapping_key_hex": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "dek_hex": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+    "dek_nonce_hex": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7",
+    "payload_nonce_hex": "e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+    "wire_hex": "820158d6870101005818d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e75818e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff58305aca49e040dddaf7b5577fc645a0c75e7befb6b0ae243d7553b4527d3c5aa4ab840ebb5b01f7b284879f8b549af1f87c586aac26e6dca7579ceee6c853fb044aae92b354f10d2d0a9706faab8afe576f8c61b294ba5529084bab6796734871a5cef8d6d1f0704f327cf5662d33ebd640bc4948d77bff3f4af52506b21e2da28ab4ca3d6ba2dd48db496ab8f45c4ca04140a73f959fa26f4d98c4102d"
+  }
+}
