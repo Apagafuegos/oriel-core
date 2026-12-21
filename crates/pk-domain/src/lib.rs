@@ -6,5 +6,7 @@ mod codec;
 mod error;
 mod secret;
 
+pub mod models;
+
 pub use error::DomainError;
 pub use secret::{Extra, SecretString, SecretValue};
