@@ -20,7 +20,6 @@ use crate::secret::SecretString;
 
 pub use rules::{PasswordRules, generate_from_password_rules, parse_password_rules};
 pub use wordlist::EFF_WORDLIST_LEN;
-#[allow(unused_imports)]
 pub(crate) use wordlist::eff_word_rank;
 
 /// Maximum generated password length in characters.
