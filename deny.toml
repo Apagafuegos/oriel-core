@@ -33,6 +33,8 @@ allow = [
     # (SQLite Blessing + LibTomCrypt WTFPL).
     "blessing",
     "WTFPL",
+    # Used by Mozilla `uniffi` proc-macro FFI scaffolding in `pk-uniffi`.
+    "MPL-2.0",
 ]
 confidence-threshold = 0.8
 
