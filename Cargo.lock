@@ -654,6 +654,14 @@ dependencies = [
 [[package]]
 name = "pk-domain"
 version = "0.1.0"
+dependencies = [
+ "pk-crypto",
+ "serde",
+ "serde_json",
+ "subtle",
+ "thiserror",
+ "zeroize",
+]
 
 [[package]]
 name = "pk-ipc-proto"
