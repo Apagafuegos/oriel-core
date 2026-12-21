@@ -2,7 +2,9 @@
 //! domain index lookup, deterministic delta-sync state machine, and
 //! SHA-512 hash-chained append-only audit log for Password Keeper (`pk`).
 
+pub mod audit;
 mod migrations;
+pub mod sync;
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -141,6 +143,16 @@ impl VaultStore {
     #[must_use]
     pub const fn is_locked(&self) -> bool {
         self.conn.is_none()
+    }
+
+    /// Borrow the underlying SQLCipher connection.
+    pub(crate) fn conn_ref(&self) -> Result<&Connection, StoreError> {
+        self.conn.as_ref().ok_or(StoreError::StoreLocked)
+    }
+
+    /// Mutably borrow the underlying SQLCipher connection.
+    pub(crate) fn conn_mut_ref(&mut self) -> Result<&mut Connection, StoreError> {
+        self.conn.as_mut().ok_or(StoreError::StoreLocked)
     }
 
     /// Insert or update an encrypted item and atomically refresh its blind
