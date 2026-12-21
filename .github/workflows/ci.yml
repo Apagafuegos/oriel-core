@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "p1/**"]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -49,6 +49,28 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check -p pk-crypto -p pk-domain -p pk-ipc-proto -p pk-wasm --target wasm32-unknown-unknown
 
+  # The key arena has per-OS code that the Linux jobs never compile.
+  platforms:
+    name: Lint ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-pc-windows-msvc
+          - aarch64-apple-darwin
+          - aarch64-apple-ios
+          - aarch64-linux-android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.99.1"
+          components: clippy
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy -p pk-crypto --target ${{ matrix.target }} -- -D warnings
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
@@ -62,6 +84,9 @@ jobs:
   audit:
     name: cargo-audit
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
