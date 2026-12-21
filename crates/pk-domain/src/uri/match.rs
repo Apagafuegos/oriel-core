@@ -441,10 +441,30 @@ mod tests {
         assert!(!matched(&target, r"(a+)+$", UriMatchRule::Regex));
     }
 
+    /// A pattern of exactly `total` bytes that also matches
+    /// `https://example.com`, so only the length guard can reject it.
+    fn matching_pattern_of_len(total: usize) -> String {
+        let prefix = "https://example\\.com|";
+        format!("{prefix}{}", "a".repeat(total - prefix.len()))
+    }
+
     #[test]
     fn regex_oversized_pattern_does_not_match() {
-        let pattern = "a".repeat(MAX_REGEX_PATTERN_BYTES + 1);
+        // Over the cap it is refused without compiling, even though it would
+        // match if it were compiled.
+        let pattern = matching_pattern_of_len(MAX_REGEX_PATTERN_BYTES + 1);
         assert!(!matched(
+            "https://example.com",
+            &pattern,
+            UriMatchRule::Regex
+        ));
+    }
+
+    #[test]
+    fn regex_pattern_at_the_cap_still_matches() {
+        // Exactly at the cap it is accepted, so the guard is not off by one.
+        let pattern = matching_pattern_of_len(MAX_REGEX_PATTERN_BYTES);
+        assert!(matched(
             "https://example.com",
             &pattern,
             UriMatchRule::Regex
@@ -535,6 +555,22 @@ mod tests {
             "androidapp://com.example.app",
             "https://example.com",
             UriMatchRule::BaseDomain
+        ));
+    }
+
+    #[test]
+    fn android_does_not_match_http_under_host() {
+        // The `Host` rule must refuse a mixed pair too, otherwise a login saved
+        // for an Android app would be offered on every website.
+        assert!(!matched(
+            "https://example.com",
+            "androidapp://com.example.app",
+            UriMatchRule::Host
+        ));
+        assert!(!matched(
+            "androidapp://com.example.app",
+            "https://example.com",
+            UriMatchRule::Host
         ));
     }
 
@@ -675,6 +711,30 @@ mod tests {
         assert!(best.scheme_downgrade);
     }
 
+    #[test]
+    fn best_prefers_a_non_downgrade_over_an_earlier_downgrade() {
+        // Neither match is an exact-host match, so the middle rule applies: a
+        // safe match must still beat an earlier downgrade.
+        let uris = [
+            login_uri("https://example.com", Some(UriMatchRule::BaseDomain)),
+            login_uri("http://example.com", Some(UriMatchRule::BaseDomain)),
+        ];
+        let outcome = match_uris(
+            "http://app.example.com",
+            &uris,
+            UriMatchRule::BaseDomain,
+            &EquivalentDomains::builtin(),
+        );
+        assert_eq!(outcome.matches.len(), 2);
+        let best = match outcome.best() {
+            Some(found) => found,
+            None => panic!("expected a best match"),
+        };
+        assert_eq!(best.uri_index, 1);
+        assert!(!best.scheme_downgrade);
+        assert!(!best.exact_host_match);
+    }
+
     // --- Default rule and empty target ------------------------------------
 
     #[test]
@@ -715,13 +775,24 @@ mod tests {
 
     #[test]
     fn unparseable_stored_uri_cannot_match() {
-        let uris = [login_uri("   ", Some(UriMatchRule::BaseDomain))];
-        let outcome = match_uris(
-            "https://example.com",
-            &uris,
+        // A whitespace-only entry must not match under *any* rule: `StartsWith`
+        // and `Regex` would otherwise match every target, since the empty string
+        // is a prefix of everything and the empty pattern matches anything.
+        for rule in [
             UriMatchRule::BaseDomain,
-            &EquivalentDomains::builtin(),
-        );
-        assert!(!outcome.matched);
+            UriMatchRule::Host,
+            UriMatchRule::StartsWith,
+            UriMatchRule::Exact,
+            UriMatchRule::Regex,
+        ] {
+            let uris = [login_uri("   ", Some(rule.clone()))];
+            let outcome = match_uris(
+                "https://example.com",
+                &uris,
+                UriMatchRule::BaseDomain,
+                &EquivalentDomains::builtin(),
+            );
+            assert!(!outcome.matched, "{rule:?}");
+        }
     }
 }
