@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "description": "Canonical cross-platform test vectors for pk-core. The same file is consumed byte-for-byte by the native pk-domain/pk-crypto suites, pk-wasm (JS/WASM) and pk-uniffi (Kotlin/Swift) parity integration tests.",
+  "registrable_domain": [
+    { "host": "auth.example.com", "expected": "example.com" },
+    { "host": "alice.github.io", "expected": "alice.github.io" },
+    { "host": "co.uk", "expected": null },
+    { "host": "localhost", "expected": null },
+    { "host": "127.0.0.1", "expected": null }
+  ],
+  "totp": [
+    {
+      "uri": "otpauth://totp/Example:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8&period=30",
+      "unix_secs": 59,
+      "expected_code": "94287082"
+    },
+    {
+      "uri": "otpauth://totp/Example:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8&period=30",
+      "unix_secs": 1111111109,
+      "expected_code": "07081804"
+    },
+    {
+      "uri": "otpauth://totp/Example:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8&period=30",
+      "unix_secs": 20000000000,
+      "expected_code": "65353130"
+    },
+    {
+      "uri": "otpauth://totp/Example:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA&digits=8&period=30&algorithm=SHA256",
+      "unix_secs": 59,
+      "expected_code": "46119246"
+    },
+    {
+      "uri": "otpauth://totp/Example:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA&digits=8&period=30&algorithm=SHA256",
+      "unix_secs": 1111111109,
+      "expected_code": "68084774"
+    },
+    {
+      "uri": "otpauth://totp/Example:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA&digits=8&period=30&algorithm=SHA512",
+      "unix_secs": 59,
+      "expected_code": "90693936"
+    },
+    {
+      "uri": "otpauth://totp/Example:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA&digits=8&period=30&algorithm=SHA512",
+      "unix_secs": 1111111109,
+      "expected_code": "25091201"
+    }
+  ],
+  "strength": [
+    { "password": "password", "user_inputs": [], "max_score": 1 },
+    { "password": "abacus-zoom", "user_inputs": [], "min_score": 2, "max_score": 2 },
+    {
+      "password": "Tr0ub4dor&3-K9!mQ#2vL8@pX5",
+      "user_inputs": [],
+      "min_score": 4,
+      "max_score": 4
+    },
+    { "password": "correct horse battery staple", "user_inputs": [], "min_score": 3 }
+  ],
+  "uri_match": [
+    {
+      "target_url": "https://auth.example.com/login",
+      "item_uris": [{ "uri": "https://example.com", "match_rule": "base_domain" }],
+      "default_rule": "base_domain",
+      "expected_matched": true,
+      "expected_best_index": 0
+    },
+    {
+      "target_url": "https://evil.com/login",
+      "item_uris": [{ "uri": "https://example.com", "match_rule": "base_domain" }],
+      "default_rule": "base_domain",
+      "expected_matched": false,
+      "expected_best_index": null
+    },
+    {
+      "target_url": "https://example.com/login",
+      "item_uris": [{ "uri": "https://example.com/login", "match_rule": "exact" }],
+      "default_rule": "base_domain",
+      "expected_matched": true,
+      "expected_best_index": 0
+    }
+  ],
+  "bitwarden_import": [
+    {
+      "now_ms": 1700000000000,
+      "expected_folders": 1,
+      "expected_items": 2,
+      "expected_warnings": 0,
+      "input": {
+        "encrypted": false,
+        "folders": [{ "id": "f1", "name": "Work" }],
+        "items": [
+          {
+            "id": "i1",
+            "type": 1,
+            "name": "Example",
+            "folderId": "f1",
+            "favorite": false,
+            "notes": "canonical note",
+            "creationDate": "2024-01-02T03:04:05.000Z",
+            "revisionDate": "2024-02-03T04:05:06.500Z",
+            "login": {
+              "username": "alice",
+              "password": "hunter2",
+              "uris": [{ "uri": "https://example.com", "match": 0 }]
+            }
+          },
+          {
+            "id": "i2",
+            "type": 2,
+            "name": "Note",
+            "creationDate": "2024-01-02T03:04:05.000Z",
+            "revisionDate": "2024-02-03T04:05:06.500Z",
+            "secureNote": { "type": 0 }
+          }
+        ]
+      }
+    }
+  ],
+  "hmac_domain_index": {
+    "user_key_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+    "host": "https://auth.example.com/login",
+    "expected_hex": "10337c83d772bca4f28976a9a60a8a0869059c1f554c71e7e4dfc5c056115342"
+  },
+  "session_blob": {
+    "user_key_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+    "account_id": "acct-canonical-1",
+    "created_at_unix": 1000,
+    "expires_at_unix": 2000,
+    "auth_epoch": 1,
+    "open_at_unix": 1500
+  },
+  "item_envelope": {
+    "tenant_id": "tenant-canonical-1",
+    "item_id": "item-canonical-1",
+    "field_path": "item",
+    "name": "Canonical Example",
+    "username": "alice",
+    "password": "s3cr3t-canonical"
+  }
+}
