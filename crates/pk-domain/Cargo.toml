@@ -6,7 +6,10 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ed25519-dalek.workspace = true
 hmac.workspace = true
+minicbor.workspace = true
+p256.workspace = true
 pk-crypto.workspace = true
 psl.workspace = true
 regex.workspace = true
