@@ -23,13 +23,19 @@ pub struct ParsedUri {
 const ANDROID_PREFIX: &str = "androidapp://";
 const ANDROID_SCHEME: &str = "androidapp";
 
-/// `^[A-Za-z][A-Za-z0-9+.-]*:` — the RFC 3986 scheme prefix.
+/// `^[A-Za-z][A-Za-z0-9+.-]*://` — a scheme that introduces an authority.
+///
+/// A scheme is only recognised when it is followed by `//`. Without that
+/// requirement a stored `host:port` such as `example.com:8443` is a
+/// syntactically valid URI whose scheme is `example.com` (RFC 3986), so it would
+/// be read as having no host at all and could never match. Bitwarden reads such
+/// a value as a host, and so do we.
 fn scheme_regex() -> &'static Option<Regex> {
     static SCHEME: OnceLock<Option<Regex>> = OnceLock::new();
-    SCHEME.get_or_init(|| Regex::new(r"^[A-Za-z][A-Za-z0-9+.-]*:").ok())
+    SCHEME.get_or_init(|| Regex::new(r"^[A-Za-z][A-Za-z0-9+.-]*://").ok())
 }
 
-fn has_scheme(input: &str) -> bool {
+fn has_authority_scheme(input: &str) -> bool {
     scheme_regex()
         .as_ref()
         .is_some_and(|scheme| scheme.is_match(input))
@@ -64,7 +70,7 @@ pub fn parse_uri(input: &str) -> Option<ParsedUri> {
         });
     }
 
-    let scheme = if has_scheme(raw) {
+    let scheme = if has_authority_scheme(raw) {
         Some(
             raw.split(':')
                 .next()
@@ -135,13 +141,12 @@ pub fn registrable_domain(host: &str) -> Option<String> {
         }
     }
 
-    if let Some(domain) = psl::domain_str(&normalised) {
-        return Some(domain.to_owned());
-    }
-
-    // Unknown TLD: fall back to the last two labels.
-    let labels: Vec<&str> = normalised.split('.').filter(|l| !l.is_empty()).collect();
-    (labels.len() >= 2).then(|| labels[labels.len() - 2..].join("."))
+    // `psl` returns `None` exactly when the host has no registrable domain,
+    // which includes the case where the host *is* a public suffix (`co.uk`,
+    // `github.io`, `s3.amazonaws.com`). Bitwarden's `tldts` returns `null` for
+    // those hosts, and a saved URI with no registrable domain must not match
+    // under `BaseDomain` — so never invent one from the last two labels.
+    psl::domain_str(&normalised).map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -202,11 +207,25 @@ mod tests {
     }
 
     #[test]
-    fn registrable_domain_falls_back_for_unknown_tld() {
+    fn registrable_domain_keeps_unknown_tld() {
+        // `psl` treats an unknown TLD as a public suffix, so the registrable
+        // domain is the last two labels — the same answer `tldts` gives.
         assert_eq!(
             registrable_domain("a.example.invalidtld").as_deref(),
             Some("example.invalidtld")
         );
+    }
+
+    #[test]
+    fn registrable_domain_rejects_public_suffixes() {
+        // `psl` returns `None` when the host *is* a public suffix, and
+        // Bitwarden's `tldts` returns `null` for the same hosts. Fabricating a
+        // registrable domain from the last two labels would let a saved URI
+        // match hosts it has nothing to do with: `s3.amazonaws.com` would
+        // become `amazonaws.com` and so match `evil.amazonaws.com`.
+        for host in ["co.uk", "github.io", "blogspot.com", "s3.amazonaws.com"] {
+            assert_eq!(registrable_domain(host), None, "{host}");
+        }
     }
 
     #[test]
@@ -257,6 +276,44 @@ mod tests {
     }
 
     #[test]
+    fn parse_uri_without_scheme_normalises_ports_as_http() {
+        // A stored URI with no scheme is read as `http://`, so `:443` is an
+        // explicit port and `:80` is the default one.
+        assert_eq!(
+            parse_uri("example.com:443").and_then(|parsed| parsed.port),
+            Some(443)
+        );
+        assert_eq!(
+            parse_uri("example.com:80").and_then(|parsed| parsed.port),
+            None
+        );
+    }
+
+    #[test]
+    fn parse_uri_reads_a_bare_host_and_port_as_a_host() {
+        // `example.com:8443` is a valid RFC 3986 URI whose scheme is
+        // `example.com`, but as a stored login URI it means host `example.com`
+        // on port 8443.
+        let parsed = parsed("example.com:8443");
+        assert_eq!(parsed.scheme, None);
+        assert_eq!(parsed.host.as_deref(), Some("example.com"));
+        assert_eq!(parsed.port, Some(8443));
+    }
+
+    #[test]
+    fn parse_uri_lowercases_hosts_for_non_special_schemes() {
+        // `url` lowercases the host of special schemes (http, https, ws, wss,
+        // ftp, file) but leaves an opaque host untouched, so non-special
+        // schemes rely on us.
+        assert_eq!(
+            parse_uri("ssh://Git.Example.COM/x")
+                .and_then(|parsed| parsed.host)
+                .as_deref(),
+            Some("git.example.com")
+        );
+    }
+
+    #[test]
     fn parse_uri_uses_authority_host_not_userinfo_or_fragment() {
         assert_eq!(
             parse_uri("https://example.com@evil.com/")
@@ -282,6 +339,19 @@ mod tests {
 
         assert_eq!(
             parse_uri("androidapp://Com.Example.App")
+                .and_then(|parsed| parsed.android_package)
+                .as_deref(),
+            Some("com.example.app")
+        );
+        // A query or fragment must not become part of the package name.
+        assert_eq!(
+            parse_uri("androidapp://com.example.app?x=1")
+                .and_then(|parsed| parsed.android_package)
+                .as_deref(),
+            Some("com.example.app")
+        );
+        assert_eq!(
+            parse_uri("androidapp://com.example.app#frag")
                 .and_then(|parsed| parsed.android_package)
                 .as_deref(),
             Some("com.example.app")

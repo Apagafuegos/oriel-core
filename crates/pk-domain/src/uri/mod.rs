@@ -2,7 +2,8 @@
 //! Public Suffix List and Bitwarden's built-in/custom equivalent domains.
 //!
 //! Everything here is a pure function of its arguments: no I/O, no clocks, no
-//! global state. Comparisons always use the *parsed* host, never the raw string.
+//! mutable global state. Comparisons always use the *parsed* host, never the
+//! raw string.
 
 mod domain;
 mod equivalents;
