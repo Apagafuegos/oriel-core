@@ -178,3 +178,22 @@ fn public_suffix_wildcard_in_grant_is_never_honored() {
         );
     }
 }
+
+#[test]
+fn grants_are_decoded_only_from_their_one_encoding() {
+    let mut grant = sample_grant();
+    for max_uses in [None, Some(3)] {
+        grant.max_uses = max_uses;
+        let bytes = grant.canonical_bytes().unwrap();
+        assert_eq!(AgentGrant::from_canonical_bytes(&bytes).unwrap(), grant);
+        let trailing = [bytes.as_slice(), &[0]].concat();
+        assert!(AgentGrant::from_canonical_bytes(&trailing).is_err());
+        for length in 0..bytes.len() {
+            assert!(AgentGrant::from_canonical_bytes(&bytes[..length]).is_err());
+        }
+        // The version as two bytes means the same, but was not signed.
+        let mut wide = bytes.clone();
+        wide.splice(1..2, [0x18, 0x01]);
+        assert!(AgentGrant::from_canonical_bytes(&wide).is_err());
+    }
+}

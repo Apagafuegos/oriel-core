@@ -166,6 +166,16 @@ impl AgentOp {
             Self::GenerateSecret => 4,
         }
     }
+
+    const fn from_wire_id(id: u8) -> Option<Self> {
+        match id {
+            1 => Some(Self::HttpProxy),
+            2 => Some(Self::BlindExec),
+            3 => Some(Self::BrowserFill),
+            4 => Some(Self::GenerateSecret),
+            _ => None,
+        }
+    }
 }
 
 /// Policy errors returned by [`verify_agent_grant`].
@@ -277,6 +287,69 @@ impl AgentGrant {
             .and_then(|e| e.bool(self.require_user_presence))
             .map_err(|_| PolicyError::InvalidGrant)?;
         Ok(buf)
+    }
+}
+
+/// Upper bound for each list of a decoded grant.
+const MAX_GRANT_ENTRIES: u64 = 1024;
+
+impl AgentGrant {
+    /// Strictly decode [`Self::canonical_bytes`]. Any other encoding of the
+    /// same grant is refused, so that a signature covers exactly these bytes.
+    pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self, PolicyError> {
+        let grant = Self::decode(bytes).map_err(|_| PolicyError::InvalidGrant)?;
+        if grant.canonical_bytes()? != bytes {
+            return Err(PolicyError::InvalidGrant);
+        }
+        Ok(grant)
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, minicbor::decode::Error> {
+        let error = minicbor::decode::Error::message;
+        let mut decoder = minicbor::Decoder::new(bytes);
+        if decoder.array()? != Some(11) || decoder.u8()? != 1 {
+            return Err(error("unsupported grant"));
+        }
+        let grant_id = decoder.str()?.to_owned();
+        let principal_id = decoder.str()?.to_owned();
+        let length = |decoder: &mut minicbor::Decoder<'_>| match decoder.array()? {
+            Some(length) if length <= MAX_GRANT_ENTRIES => Ok(length),
+            _ => Err(error("invalid list")),
+        };
+        let texts = |decoder: &mut minicbor::Decoder<'_>| {
+            (0..length(decoder)?)
+                .map(|_| decoder.str().map(str::to_owned))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let item_ids = texts(&mut decoder)?;
+        let tags = texts(&mut decoder)?;
+        let allowed_hosts = texts(&mut decoder)?;
+        let allowed_ops = (0..length(&mut decoder)?)
+            .map(|_| {
+                let id = decoder.u8()?;
+                AgentOp::from_wire_id(id).ok_or_else(|| error("unknown operation"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let issued_at_unix = decoder.u64()?;
+        let expires_at_unix = decoder.u64()?;
+        let max_uses = if decoder.datatype()? == minicbor::data::Type::Null {
+            decoder.null()?;
+            None
+        } else {
+            Some(decoder.u32()?)
+        };
+        Ok(Self {
+            grant_id,
+            principal_id,
+            item_ids,
+            tags,
+            allowed_hosts,
+            allowed_ops,
+            issued_at_unix,
+            expires_at_unix,
+            max_uses,
+            require_user_presence: decoder.bool()?,
+        })
     }
 }
 

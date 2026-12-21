@@ -12,7 +12,7 @@ use crate::secret::SecretString;
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /// Encode `input` as unpadded RFC 4648 §5 base64url.
-pub(crate) fn encode(input: &[u8]) -> String {
+pub fn encode(input: &[u8]) -> String {
     let mut out = String::with_capacity(encoded_len(input.len()));
     encode_into(input, &mut out);
     out
@@ -29,7 +29,7 @@ pub(crate) fn encode_secret(input: &[u8]) -> SecretString {
 }
 
 /// Decode unpadded RFC 4648 §5 base64url into a plain `Vec<u8>`.
-pub(crate) fn decode(input: &str) -> Result<Vec<u8>, WebAuthnError> {
+pub fn decode(input: &str) -> Result<Vec<u8>, WebAuthnError> {
     let bytes = input.as_bytes();
     let len = decoded_len(bytes.len())?;
     let mut out = Vec::with_capacity(len);

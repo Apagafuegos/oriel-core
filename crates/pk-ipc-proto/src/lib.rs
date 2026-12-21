@@ -109,6 +109,45 @@ mod tests {
     }
 
     #[test]
+    fn wire_positions_of_messages_never_change() {
+        let message = |message| encode_envelope(&IpcEnvelope::v1(message)).unwrap();
+        // Version, position of the variant, content.
+        assert_eq!(
+            message(IpcMessage::LockBroadcast { reason: "a".into() }),
+            [1, 3, 1, b'a']
+        );
+        assert_eq!(
+            message(IpcMessage::VaultChanged { revision_id: 7 }),
+            [1, 4, 7]
+        );
+        assert_eq!(
+            message(IpcMessage::AgentFillResult(AgentFillOutcome::Err {
+                code: AgentFillErrorCode::GrantExpired
+            })),
+            [1, 7, 1, 5]
+        );
+    }
+
+    #[test]
+    fn identities_survive_storage() {
+        let identity = BridgeIdentity::generate().unwrap();
+        let restored = BridgeIdentity::from_seed_bytes(identity.to_seed_bytes().expose()).unwrap();
+        assert_eq!(restored.public(), identity.public());
+        assert!(BridgeIdentity::from_seed_bytes(&[1; 97]).is_err());
+
+        let mut stored = identity.public().to_bytes().unwrap();
+        assert_eq!(
+            PeerIdentityPublic::from_bytes(&stored).unwrap(),
+            identity.public()
+        );
+        stored.push(0);
+        assert_eq!(
+            PeerIdentityPublic::from_bytes(&stored).unwrap_err(),
+            IpcError::Codec
+        );
+    }
+
+    #[test]
     fn noise_xx_hybrid_handshake_fingerprint_and_transport() {
         let initiator = BridgeIdentity::generate().unwrap();
         let responder = BridgeIdentity::generate().unwrap();
