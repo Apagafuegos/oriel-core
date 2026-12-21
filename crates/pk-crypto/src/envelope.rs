@@ -258,15 +258,15 @@ impl CipherEnvelope {
             ));
         }
 
-        let envelope_version = decode_canonical_u8(&mut d, "envelope_version")?;
+        let envelope_version = decode_canonical_u8(&mut d)?;
         if envelope_version != ENVELOPE_VERSION_V1 {
             return Err(CryptoError::UnsupportedEnvelopeVersion(envelope_version));
         }
 
-        let cipher_suite_id = decode_canonical_u8(&mut d, "cipher_suite_id")?;
+        let cipher_suite_id = decode_canonical_u8(&mut d)?;
         let suite = CipherSuite::try_from(cipher_suite_id)?;
 
-        let kdf_id = decode_canonical_u8(&mut d, "kdf_id")?;
+        let kdf_id = decode_canonical_u8(&mut d)?;
         let _kdf = KdfId::try_from(kdf_id)?;
 
         if array_len != 7 {
@@ -275,18 +275,18 @@ impl CipherEnvelope {
             ));
         }
 
-        let dek_nonce_slice = decode_canonical_bytes(&mut d, "dek_nonce")?;
+        let dek_nonce_slice = decode_canonical_bytes(&mut d)?;
         let dek_nonce: [u8; NONCE_LEN] = dek_nonce_slice
             .try_into()
             .map_err(|_| CryptoError::MalformedEnvelope("dek_nonce must be 24 bytes"))?;
 
-        let payload_nonce_slice = decode_canonical_bytes(&mut d, "payload_nonce")?;
+        let payload_nonce_slice = decode_canonical_bytes(&mut d)?;
         let payload_nonce: [u8; NONCE_LEN] = payload_nonce_slice
             .try_into()
             .map_err(|_| CryptoError::MalformedEnvelope("payload_nonce must be 24 bytes"))?;
 
-        let wrapped_dek = decode_canonical_bytes(&mut d, "wrapped_dek")?.to_vec();
-        let ciphertext = decode_canonical_bytes(&mut d, "ciphertext")?.to_vec();
+        let wrapped_dek = decode_canonical_bytes(&mut d)?.to_vec();
+        let ciphertext = decode_canonical_bytes(&mut d)?.to_vec();
 
         if d.position() != bytes.len() {
             return Err(CryptoError::MalformedEnvelope(
@@ -433,10 +433,7 @@ fn aead_decrypt_xchacha20poly1305(
     Ok(SecretVec::new(plaintext))
 }
 
-fn decode_canonical_u8(
-    d: &mut minicbor::Decoder<'_>,
-    _field: &'static str,
-) -> Result<u8, CryptoError> {
+fn decode_canonical_u8(d: &mut minicbor::Decoder<'_>) -> Result<u8, CryptoError> {
     match d.datatype() {
         Ok(Type::U8) => {}
         _ => {
@@ -454,10 +451,7 @@ fn decode_canonical_u8(
     Ok(value)
 }
 
-fn decode_canonical_bytes<'a>(
-    d: &mut minicbor::Decoder<'a>,
-    _field: &'static str,
-) -> Result<&'a [u8], CryptoError> {
+fn decode_canonical_bytes<'a>(d: &mut minicbor::Decoder<'a>) -> Result<&'a [u8], CryptoError> {
     match d.datatype() {
         Ok(Type::Bytes) => {}
         _ => {
@@ -546,6 +540,50 @@ mod tests {
 
         let decrypted = aead_decrypt_xchacha20poly1305(&key, &nonce, &aad, &actual).unwrap();
         assert_eq!(decrypted.expose(), plaintext);
+    }
+
+    /// Pins the stored v1 format: field order, CBOR encoding, AAD layout and
+    /// domain labels. Existing vaults depend on these exact bytes, so a failure
+    /// here means a new `envelope_version` is needed, not a new vector.
+    ///
+    /// The expected bytes come from a separate Python implementation (HChaCha20
+    /// plus `cryptography`'s ChaCha20-Poly1305, hand-written CBOR), itself
+    /// checked against the A.3.1 vector above.
+    #[test]
+    fn v1_wire_format_matches_independent_golden_vector() {
+        let seq = |start: u8| core::array::from_fn::<u8, 32, _>(|i| start + i as u8);
+        let nonce = |start: u8| Nonce24::from_bytes(core::array::from_fn(|i| start + i as u8));
+        let wrapping_key = WrappingKey::from_bytes(seq(0));
+        let ctx = EnvelopeContext {
+            tenant_id: "tenant-1",
+            item_id: "item-1",
+            field_path: "item",
+        };
+        let golden = decode_hex(
+            "870101005818404142434445464748494a4b4c4d4e4f50515253545556575818\
+             606162636465666768696a6b6c6d6e6f70717273747576775830f4182753f4c5\
+             5f31a7ddad9583b14bbda28b9ff7276c65ad5208c77e35391dafef82e01b93c9\
+             600444abd6b27da17212581e8f482c42e01fbbb1cb78f96073c5bff5dd1ca3ca\
+             1938a26d237fe222a39b",
+        );
+
+        let env = CipherEnvelope::seal_with_material(
+            &wrapping_key,
+            &ItemDek::from_bytes(seq(32)),
+            nonce(64),
+            nonce(96),
+            KdfId::None,
+            ctx,
+            b"golden payload",
+        )
+        .unwrap();
+        assert_eq!(env.to_bytes(), golden);
+
+        let opened = CipherEnvelope::from_bytes(&golden)
+            .unwrap()
+            .open(&wrapping_key, ctx)
+            .unwrap();
+        assert_eq!(opened.expose(), b"golden payload");
     }
 
     #[test]

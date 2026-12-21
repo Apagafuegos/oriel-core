@@ -35,18 +35,25 @@ impl<const N: usize> SecretBytes<N> {
 
     /// Copy a secret from a byte slice, verifying exact length `N`.
     pub fn try_from_slice(slice: &[u8]) -> Result<Self, CryptoError> {
-        let arr: [u8; N] = slice.try_into().map_err(|_| CryptoError::InvalidLength {
-            expected: N,
-            actual: slice.len(),
-        })?;
-        Ok(Self { bytes: arr })
+        if slice.len() != N {
+            return Err(CryptoError::InvalidLength {
+                expected: N,
+                actual: slice.len(),
+            });
+        }
+        // Copy straight into the zeroizing wrapper; a temporary array would
+        // leave an unwiped copy of the secret on the stack.
+        let mut secret = Self { bytes: [0u8; N] };
+        secret.bytes.copy_from_slice(slice);
+        Ok(secret)
     }
 
     /// Generate `N` random secret bytes using the OS CSPRNG.
     pub fn random() -> Result<Self, CryptoError> {
-        let mut bytes = [0u8; N];
-        fill_random(&mut bytes)?;
-        Ok(Self { bytes })
+        // Fill in place for the same reason as `try_from_slice`.
+        let mut secret = Self { bytes: [0u8; N] };
+        fill_random(&mut secret.bytes)?;
+        Ok(secret)
     }
 
     /// Borrow the underlying secret bytes explicitly.
