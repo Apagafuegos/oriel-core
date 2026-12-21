@@ -1,0 +1,8 @@
+EFF's New Wordlists for Random Passphrases (Large Wordlist, 7,776 words)
+Source: https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt
+Author: Joseph Bonneau, Electronic Frontier Foundation (EFF)
+License: Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+https://creativecommons.org/licenses/by/3.0/
+
+Stored as one word per line (dice indices stripped) in eff_large_wordlist.txt.
+SHA-256 (eff_large_wordlist.txt): 6d557f0693958fb5e650b68b5bee585eb82cf4da32965505c789e924743bc522
