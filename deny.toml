@@ -13,7 +13,13 @@ all-features = false
 
 [advisories]
 version = 2
-ignore = []
+# Both come only through opaque-ke 4.0.1, which cannot use the fixed versions.
+# Remove both when moving to a stable opaque-ke 5.x. Re-check the reasons
+# whenever opaque-ke, voprf or the Rust toolchain changes.
+ignore = [
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 timing leaks: our ristretto255 login only uses elliptic-curve's hashing, so no crypto-bigint code is linked in" },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 AVX-512 bug: that backend is compiled only by a nightly toolchain, and rust-toolchain.toml pins stable" },
+]
 
 [licenses]
 version = 2
