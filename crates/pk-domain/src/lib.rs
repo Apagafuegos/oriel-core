@@ -8,6 +8,7 @@ mod secret;
 
 pub mod generator;
 pub mod models;
+pub mod strength;
 pub mod totp;
 pub mod uri;
 
