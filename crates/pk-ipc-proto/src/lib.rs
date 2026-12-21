@@ -1,3 +1,157 @@
-//! Versioned `postcard` IPC message envelopes and end-to-end Noise-XX hybrid
-//! (`X25519 + ML-KEM-768`) authenticated channel protocol for Password Keeper
-//! (`pk`).
+//! Authenticated IPC protocol (`postcard` versioned envelopes + Noise-XX
+//! hybrid `X25519 + ML-KEM-768` handshake with 5-word pairing fingerprint) for
+//! Password Keeper (`pk`). Usable on both native and `wasm32` targets.
+
+pub mod envelope;
+pub mod noise;
+
+use thiserror::Error;
+
+pub use envelope::{
+    AgentFillErrorCode, AgentFillOutcome, FieldKind, FillPolicy, IPC_PROTOCOL_VERSION, IpcEnvelope,
+    IpcMessage, MAX_IPC_FRAME_BYTES, TargetTabSelector, decode_envelope, encode_envelope,
+};
+pub use noise::{
+    BridgeIdentity, InitiatorState, NoiseTransport, PeerIdentityPublic, ResponderState,
+    initiator_finish, initiator_start, pairing_fingerprint, responder_finish, responder_step,
+};
+
+/// Errors returned by `pk-ipc-proto` operations.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum IpcError {
+    /// Envelope version is unsupported by this build.
+    #[error("unsupported ipc protocol version: {0}")]
+    UnsupportedVersion(u16),
+    /// Frame exceeds [`MAX_IPC_FRAME_BYTES`].
+    #[error("ipc frame exceeds maximum size")]
+    FrameTooLarge,
+    /// `postcard` serialization or deserialization failed.
+    #[error("ipc codec error")]
+    Codec,
+    /// Peer static identity did not match the pinned key.
+    #[error("untrusted ipc peer")]
+    UntrustedPeer,
+    /// Handshake message or signature verification failed.
+    #[error("ipc handshake failed")]
+    HandshakeFailed,
+    /// AEAD transport decryption failed (tampered, replayed, or out-of-order).
+    #[error("ipc transport decryption failed")]
+    DecryptionFailed,
+    /// Transport nonce counter reached `u64::MAX`.
+    #[error("ipc nonce counter exhausted")]
+    NonceExhausted,
+    /// Underlying cryptographic operation failed.
+    #[error("ipc cryptographic error")]
+    Crypto,
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn postcard_envelopes_round_trip_and_reject_bad_version() {
+        let messages = vec![
+            IpcMessage::BridgeHello {
+                client_name: "pk-extension".into(),
+                client_version: "0.1.0".into(),
+            },
+            IpcMessage::UnlockRequest {
+                request_id: "req-1".into(),
+                reason: "autofill".into(),
+            },
+            IpcMessage::LockBroadcast {
+                reason: "idle".into(),
+            },
+            IpcMessage::VaultChanged { revision_id: 42 },
+            IpcMessage::FillOpen {
+                request_id: "req-2".into(),
+                item_id: "item-1".into(),
+                uri: "https://example.com".into(),
+                expires_at: 1_700_000_030,
+            },
+            IpcMessage::AgentFillRequest {
+                request_id: "req-3".into(),
+                pk_ref: "pk_ref:01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
+                item_id: "item-1".into(),
+                fields: vec![FieldKind::Username, FieldKind::Password],
+                target_tab_selector: TargetTabSelector::Active,
+                policy: FillPolicy::FillOnly,
+                grant_cbor: vec![1, 2, 3],
+                grant_signature: vec![4, 5, 6],
+            },
+            IpcMessage::AgentFillResult(AgentFillOutcome::Ok {
+                origin: "https://example.com".into(),
+                title: Some("Example".into()),
+                filled_field_kinds: vec![FieldKind::Username, FieldKind::Password],
+                submitted: false,
+                exposure: "dom-readable".into(),
+            }),
+        ];
+
+        for msg in messages {
+            let env = IpcEnvelope::v1(msg);
+            let encoded = encode_envelope(&env).unwrap();
+            let decoded = decode_envelope(&encoded).unwrap();
+            assert_eq!(decoded, env);
+        }
+
+        let bad = IpcEnvelope {
+            v: 99,
+            message: IpcMessage::VaultChanged { revision_id: 1 },
+        };
+        assert_eq!(
+            encode_envelope(&bad).unwrap_err(),
+            IpcError::UnsupportedVersion(99)
+        );
+    }
+
+    #[test]
+    fn noise_xx_hybrid_handshake_fingerprint_and_transport() {
+        let initiator = BridgeIdentity::generate().unwrap();
+        let responder = BridgeIdentity::generate().unwrap();
+
+        let (i_state, m1) = initiator_start().unwrap();
+        let (r_state, m2) = responder_step(&responder, &m1).unwrap();
+        let (mut i_tx, m3) =
+            initiator_finish(i_state, &initiator, &m2, Some(&responder.public())).unwrap();
+        let mut r_tx =
+            responder_finish(r_state, &responder, &m3, Some(&initiator.public())).unwrap();
+
+        // Both sides derive the exact same 5-word pairing fingerprint.
+        assert_eq!(i_tx.fingerprint(), r_tx.fingerprint());
+
+        // Bidirectional AEAD transport works and rejects replay/tampering.
+        let env = IpcEnvelope::v1(IpcMessage::UnlockRequest {
+            request_id: "r1".into(),
+            reason: "biometric".into(),
+        });
+        let plain = encode_envelope(&env).unwrap();
+        let ct = i_tx.seal(&plain).unwrap();
+        assert_eq!(r_tx.open(&ct).unwrap(), plain);
+        // Replay of the exact same frame is rejected.
+        assert_eq!(r_tx.open(&ct).unwrap_err(), IpcError::DecryptionFailed);
+
+        let reply = b"sealed-session-blob";
+        let ct2 = r_tx.seal(reply).unwrap();
+        assert_eq!(i_tx.open(&ct2).unwrap(), reply);
+    }
+
+    #[test]
+    fn unpaired_peer_is_rejected_with_untrusted_peer() {
+        let initiator = BridgeIdentity::generate().unwrap();
+        let stranger = BridgeIdentity::generate().unwrap();
+        let responder = BridgeIdentity::generate().unwrap();
+
+        let (i_state, m1) = initiator_start().unwrap();
+        let (r_state, m2) = responder_step(&responder, &m1).unwrap();
+        let (_, m3) = initiator_finish(i_state, &stranger, &m2, None).unwrap();
+
+        assert_eq!(
+            responder_finish(r_state, &responder, &m3, Some(&initiator.public())).unwrap_err(),
+            IpcError::UntrustedPeer
+        );
+    }
+}
