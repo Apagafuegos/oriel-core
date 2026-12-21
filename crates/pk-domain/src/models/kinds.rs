@@ -126,7 +126,8 @@ pub enum SshKeyAlgorithm {
     Ed25519,
     Ecdsa,
     Rsa,
-    /// An algorithm this build does not know, kept verbatim. Callers must treat it as `Ed25519`.
+    /// An algorithm this build does not know, kept verbatim. Callers must
+    /// refuse to sign with the key.
     #[serde(untagged)]
     Other(String),
 }

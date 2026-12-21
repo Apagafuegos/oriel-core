@@ -91,7 +91,8 @@ pub enum PasskeyAlgorithm {
     Es256,
     #[serde(rename = "eddsa")]
     EdDsa,
-    /// An algorithm this build does not know, kept verbatim. Callers must treat it as `Es256`.
+    /// An algorithm this build does not know, kept verbatim. Callers must
+    /// refuse to sign with the key.
     #[serde(untagged)]
     Other(String),
 }
