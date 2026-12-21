@@ -11,6 +11,7 @@ pub mod models;
 pub mod strength;
 pub mod totp;
 pub mod uri;
+pub mod webauthn;
 
 pub use error::DomainError;
 pub use secret::{Extra, SecretString, SecretValue};
