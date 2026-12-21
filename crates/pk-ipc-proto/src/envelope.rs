@@ -30,25 +30,34 @@ impl IpcEnvelope {
 }
 
 /// Canonical IPC message variants.
+///
+/// The names appear only in self-describing formats such as the JSON that the
+/// extension sees. `postcard` writes the position, so variants MUST NOT move.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IpcMessage {
     /// `bridge/hello`
+    #[serde(rename = "bridge/hello")]
     BridgeHello {
         client_name: String,
         client_version: String,
     },
     /// `unlock/request`
+    #[serde(rename = "unlock/request")]
     UnlockRequest { request_id: String, reason: String },
     /// Response to `unlock/request` carrying a caller-sealed session blob.
+    #[serde(rename = "unlock/response")]
     UnlockResponse {
         request_id: String,
         sealed_session_blob: Option<Vec<u8>>,
     },
     /// `lock/broadcast`
+    #[serde(rename = "lock/broadcast")]
     LockBroadcast { reason: String },
     /// `vault/changed`
+    #[serde(rename = "vault/changed")]
     VaultChanged { revision_id: u64 },
     /// `fill/open` — carries no secret, only item/URI reference for launcher handoff.
+    #[serde(rename = "fill/open")]
     FillOpen {
         request_id: String,
         item_id: String,
@@ -56,6 +65,7 @@ pub enum IpcMessage {
         expires_at: u64,
     },
     /// Canonical `agent/fill` request (CR-5).
+    #[serde(rename = "agent/fill")]
     AgentFillRequest {
         request_id: String,
         pk_ref: String,
@@ -67,11 +77,13 @@ pub enum IpcMessage {
         grant_signature: Vec<u8>,
     },
     /// Canonical `agent/fill` result using `filled_field_kinds` (CR-5).
+    #[serde(rename = "agent/fill-result")]
     AgentFillResult(AgentFillOutcome),
 }
 
 /// Autofill field kinds referenced in `agent/fill`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FieldKind {
     Username,
     Password,
@@ -82,6 +94,7 @@ pub enum FieldKind {
 
 /// Target browser tab selector for `agent/fill`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TargetTabSelector {
     Active,
     Origin(String),
@@ -91,7 +104,9 @@ pub enum TargetTabSelector {
 /// Submission policy for `agent/fill`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FillPolicy {
+    #[serde(rename = "fill-only")]
     FillOnly,
+    #[serde(rename = "fill-and-submit")]
     FillAndSubmit,
 }
 

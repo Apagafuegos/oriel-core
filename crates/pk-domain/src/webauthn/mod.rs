@@ -6,7 +6,7 @@
 //! CBOR attestation/COSE encoding, `signCount = 0`, `UP | BE | BS` flags, and
 //! an explicit `user_verified: bool` controlling the `UV` bit (CR-6).
 
-mod b64url;
+pub mod b64url;
 mod cose;
 mod rpid;
 #[cfg(test)]

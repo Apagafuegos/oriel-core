@@ -16,7 +16,6 @@ minicbor.workspace = true
 p256.workspace = true
 pbkdf2.workspace = true
 pk-crypto.workspace = true
-psl.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -26,6 +25,9 @@ subtle.workspace = true
 thiserror.workspace = true
 url.workspace = true
 zeroize.workspace = true
+
+[dev-dependencies]
+psl.workspace = true
 
 [lints]
 workspace = true

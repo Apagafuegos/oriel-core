@@ -12,8 +12,8 @@ use chacha20poly1305::{
 };
 use hkdf::Hkdf;
 use pk_crypto::{
-    HybridSignature, HybridSigningKey, HybridVerifyingKey, XWingCiphertext, XWingPublicKey,
-    XWingSecretKey, keys::fill_random,
+    HYBRID_KEYPAIR_ENCODED_LEN, HybridSignature, HybridSigningKey, HybridVerifyingKey, SecretBytes,
+    UserHybridKeypair, XWingCiphertext, XWingPublicKey, XWingSecretKey, keys::fill_random,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
@@ -44,6 +44,25 @@ pub struct PeerIdentityPublic {
     pub sig_pk: Vec<u8>,
 }
 
+impl PeerIdentityPublic {
+    /// Encode for storage next to a pairing.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, IpcError> {
+        postcard::to_allocvec(self).map_err(|_| IpcError::Codec)
+    }
+
+    /// Decode a stored identity. Refuses trailing bytes and malformed keys.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, IpcError> {
+        let (identity, rest): (Self, _) =
+            postcard::take_from_bytes(bytes).map_err(|_| IpcError::Codec)?;
+        if !rest.is_empty() {
+            return Err(IpcError::Codec);
+        }
+        XWingPublicKey::from_bytes(&identity.kem_pk).map_err(|_| IpcError::Codec)?;
+        HybridVerifyingKey::from_bytes(&identity.sig_pk).map_err(|_| IpcError::Codec)?;
+        Ok(identity)
+    }
+}
+
 /// Long-term hybrid identity of a bridge endpoint (`pk-desktop`,
 /// `pk-extension`, or `pk-agent`).
 pub struct BridgeIdentity {
@@ -62,16 +81,32 @@ impl std::fmt::Debug for BridgeIdentity {
 impl BridgeIdentity {
     /// Generate a fresh hybrid bridge identity (`X-Wing` KEM + `Ed25519 + ML-DSA-65`).
     pub fn generate() -> Result<Self, IpcError> {
-        let kem_sk = XWingSecretKey::generate().map_err(|_| IpcError::Crypto)?;
-        let kem_pk = kem_sk.public_key();
-        let sig_sk = HybridSigningKey::generate().map_err(|_| IpcError::Crypto)?;
-        let sig_pk = sig_sk.verifying_key();
-        Ok(Self {
+        UserHybridKeypair::generate()
+            .map(Self::from_keypair)
+            .map_err(|_| IpcError::Crypto)
+    }
+
+    fn from_keypair(pair: UserHybridKeypair) -> Self {
+        let (kem_sk, sig_sk) = pair.into_parts();
+        Self {
+            kem_pk: kem_sk.public_key(),
+            sig_pk: sig_sk.verifying_key(),
             kem_sk,
-            kem_pk,
             sig_sk,
-            sig_pk,
-        })
+        }
+    }
+
+    /// Secret seeds of this identity. The caller MUST wrap them before storage.
+    #[must_use]
+    pub fn to_seed_bytes(&self) -> SecretBytes<HYBRID_KEYPAIR_ENCODED_LEN> {
+        UserHybridKeypair::encode_seeds(&self.kem_sk, &self.sig_sk)
+    }
+
+    /// Restore an identity from [`Self::to_seed_bytes`].
+    pub fn from_seed_bytes(bytes: &[u8]) -> Result<Self, IpcError> {
+        UserHybridKeypair::from_seed_bytes(bytes)
+            .map(Self::from_keypair)
+            .map_err(|_| IpcError::Crypto)
     }
 
     /// Export the public identity bundle for peer pinning.

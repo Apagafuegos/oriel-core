@@ -1,0 +1,27 @@
+{
+  "name": "@pk/core-wasm",
+  "version": "0.1.1",
+  "description": "Password Keeper cryptography and vault models for browsers",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/pk_wasm.d.ts",
+      "default": "./dist/pk_wasm.js"
+    },
+    "./pk_wasm_bg.wasm": "./dist/pk_wasm_bg.wasm"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "node build.mjs",
+    "size": "node size.mjs",
+    "test": "node --test \"test/*.test.mjs\"",
+    "release": "node release.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

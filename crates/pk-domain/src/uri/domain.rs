@@ -6,6 +6,8 @@ use std::sync::OnceLock;
 use regex::Regex;
 use url::{Host, Url};
 
+use super::suffix;
+
 /// A URI parsed for host comparison. `raw` is the trimmed input.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedUri {
@@ -141,12 +143,12 @@ pub fn registrable_domain(host: &str) -> Option<String> {
         }
     }
 
-    // `psl` returns `None` exactly when the host has no registrable domain,
+    // `registrable` returns `None` exactly when the host has no registrable domain,
     // which includes the case where the host *is* a public suffix (`co.uk`,
     // `github.io`, `s3.amazonaws.com`). Bitwarden's `tldts` returns `null` for
     // those hosts, and a saved URI with no registrable domain must not match
     // under `BaseDomain` — so never invent one from the last two labels.
-    psl::domain_str(&normalised).map(str::to_owned)
+    suffix::registrable(&normalised).map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -208,7 +210,7 @@ mod tests {
 
     #[test]
     fn registrable_domain_keeps_unknown_tld() {
-        // `psl` treats an unknown TLD as a public suffix, so the registrable
+        // The list treats an unknown TLD as a public suffix, so the registrable
         // domain is the last two labels — the same answer `tldts` gives.
         assert_eq!(
             registrable_domain("a.example.invalidtld").as_deref(),
@@ -218,7 +220,7 @@ mod tests {
 
     #[test]
     fn registrable_domain_rejects_public_suffixes() {
-        // `psl` returns `None` when the host *is* a public suffix, and
+        // The lookup returns `None` when the host *is* a public suffix, and
         // Bitwarden's `tldts` returns `null` for the same hosts. Fabricating a
         // registrable domain from the last two labels would let a saved URI
         // match hosts it has nothing to do with: `s3.amazonaws.com` would

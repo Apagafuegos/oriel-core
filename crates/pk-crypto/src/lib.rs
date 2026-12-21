@@ -8,6 +8,7 @@ pub mod envelope;
 pub mod error;
 pub mod hierarchy;
 pub mod kem;
+pub mod keypair;
 pub mod keys;
 pub mod opaque;
 pub mod password;
@@ -32,6 +33,7 @@ pub use kem::{
     XWING_PUBLIC_KEY_LEN, XWING_SECRET_KEY_LEN, XWING_SHARED_SECRET_LEN, XWING_SUBKEY_DOMAIN,
     XWING_WRAP_KEY_DOMAIN, XWingCiphertext, XWingPublicKey, XWingSecretKey, XWingSharedSecret,
 };
+pub use keypair::{HYBRID_KEYPAIR_ENCODED_LEN, HYBRID_KEYPAIR_VERSION_V1, UserHybridKeypair};
 pub use keys::{
     ItemDek, KEY_LEN, NONCE_LEN, Nonce24, SecretBytes, SecretVec, UserKey, WrappingKey,
 };

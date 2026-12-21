@@ -5,7 +5,7 @@
 !Cargo.lock
 
 # WASM / JS binding build outputs
-/pkg/
+/bindings/wasm/dist/
 node_modules/
 
 # OS & editor artifacts
