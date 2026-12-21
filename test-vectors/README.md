@@ -76,3 +76,20 @@ Every published vector file is extracted directly from its authoritative source 
   uv run --no-project python3 test-vectors/generate_opaque_hybrid_vectors.py \
       --output test-vectors/pk_opaque_hybrid_v1_golden.json
   ```
+
+### 9. `pk_opaque_end_to_end_v1_golden.json`
+
+One registration and one login with pk-crypto's own inputs: Argon2id with a
+non-standard profile (33 MiB, t=5, p=2), the all-zero KSF salt, the account and
+server identities, and the login context. Client and server share this code, so
+a mistake in these inputs would still log in; only an independent
+implementation shows it.
+
+`generate_opaque_end_to_end_vectors.py` implements ristretto255, the OPRF and
+OPAQUE-3DH from RFCs 9496, 9497 and 9807, and must reproduce RFC 9807 C.1.1,
+C.1.2 and C.2.1 before it writes anything. Argon2id comes from `argon2-cffi`.
+
+```bash
+uv run --no-project --with argon2-cffi \
+    python3 test-vectors/generate_opaque_end_to_end_vectors.py
+```

@@ -1959,6 +1959,194 @@ mod tests {
         }
     }
 
+    #[derive(Deserialize)]
+    struct EndToEndFile {
+        account_id: String,
+        password: String,
+        memory_kib: u32,
+        iterations: u32,
+        parallelism: u32,
+        inputs: std::collections::BTreeMap<String, String>,
+        expected: std::collections::BTreeMap<String, String>,
+    }
+
+    /// Hands out `values` one per RNG call, zero-padding a value shorter than
+    /// the request. Every OPRF blind is below the group order, so padding keeps
+    /// it unchanged under wide reduction.
+    fn scripted(values: Vec<Vec<u8>>) -> impl FnMut(&mut [u8]) -> Result<(), CryptoError> {
+        let mut values = values.into_iter();
+        move |dest: &mut [u8]| {
+            let value = values.next().expect("more RNG calls than scripted");
+            assert!(value.len() <= dest.len());
+            dest.fill(0);
+            dest[..value.len()].copy_from_slice(&value);
+            Ok(())
+        }
+    }
+
+    /// Pins what pk-crypto feeds into OPAQUE: Argon2id and its parameters, the
+    /// KSF salt, the credential identifier, both identities and the context.
+    /// Client and server share this code, so a mistake in any of them would
+    /// still log in successfully and only shows up against an independent
+    /// implementation.
+    #[test]
+    fn opaque_end_to_end_messages_match_independent_implementation() {
+        let g: EndToEndFile = serde_json::from_str(include_str!(
+            "../../../../test-vectors/pk_opaque_end_to_end_v1_golden.json"
+        ))
+        .unwrap();
+        let input = |name: &str| decode_hex(&g.inputs[name]);
+        let expected = |name: &str| decode_hex(&g.expected[name]);
+
+        let kdf = KdfParams::new(g.memory_kib, g.iterations, g.parallelism).unwrap();
+        let pw = MasterPassword::new(&g.password).unwrap();
+
+        let server_pk = expected("server_public_key");
+        let raw_setup = [
+            input("oprf_seed"),
+            input("server_private_key"),
+            server_pk.clone(),
+        ]
+        .concat();
+        let setup = OpaqueServerSetup {
+            inner: BackendServerSetup::deserialize(&raw_setup.try_into().unwrap()).unwrap(),
+            fake_params_secret: SecretBytes::from_array([0x5A; OPAQUE_FAKE_PARAMS_SECRET_LEN]),
+        };
+
+        // Registration
+        let (client, r1) = ClientRegistrationStarted::start_with_rng(
+            &g.account_id,
+            &pw,
+            kdf,
+            scripted(vec![input("blind_registration")]),
+        )
+        .unwrap();
+        assert_eq!(
+            r1.registration_request.as_slice(),
+            expected("registration_request")
+        );
+        let r2 = setup.register_start(&r1).unwrap();
+        assert_eq!(
+            r2.registration_response.as_slice(),
+            expected("registration_response")
+        );
+        let registered = client
+            .finish_with_rng(&pw, &r2, scripted(vec![input("envelope_nonce")]))
+            .unwrap();
+        assert_eq!(
+            registered.finish.registration_upload.expose().as_slice(),
+            expected("registration_upload")
+        );
+        let export_key = OpaqueExportKey::from_secret_bytes(
+            SecretBytes::try_from_slice(&expected("export_key")).unwrap(),
+        );
+        assert_eq!(registered.export_key(), &export_key);
+        let record = OpaqueServerRecord::finish_registration(registered.finish_message()).unwrap();
+
+        // Login
+        let (client, l1) = ClientLoginStarted::start_with_rng(
+            &g.account_id,
+            &pw,
+            kdf,
+            scripted(vec![
+                vec![0x31; MLKEM768_SEED_LEN],
+                input("blind_login"),
+                input("client_keyshare_seed"),
+                input("client_nonce"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(l1.ke1.as_slice(), expected("ke1"));
+        let (server, l2) = setup
+            .login_start_with_rng(
+                Some(&record),
+                &l1,
+                scripted(vec![
+                    vec![0x00; 64], // masking key of the unused dummy record
+                    input("masking_nonce"),
+                    input("server_keyshare_seed"),
+                    input("server_nonce"),
+                    vec![0x32; MLKEM768_ENCAPS_RND_LEN],
+                ]),
+            )
+            .unwrap();
+        assert_eq!(l2.ke2.as_slice(), expected("ke2"));
+        let (awaiting, l3) = client
+            .finish_with_rng(&pw, &l2, scripted(Vec::new()))
+            .unwrap();
+        assert_eq!(l3.ke3.as_slice(), expected("ke3"));
+
+        // The combined key must be built from OPAQUE's own session key.
+        let mut transcript =
+            TranscriptHasher::new(&g.account_id, kdf, &l1.ke1, &l1.mlkem_ek).unwrap();
+        transcript
+            .update_server_response(&l2.ke2, &l2.mlkem_ct)
+            .unwrap();
+        let expected_keys = derive_hybrid_keys(
+            &SecretBytes::try_from_slice(&expected("session_key")).unwrap(),
+            &server.mlkem_ss,
+            &transcript.finalize_with_ke3(&l3.ke3).unwrap(),
+        )
+        .unwrap();
+
+        let (server_key, l4) = server.finish(&l3).unwrap();
+        let complete = awaiting.confirm(&l4).unwrap();
+        assert_eq!(server_key, expected_keys.session_key);
+        assert_eq!(complete.session_key(), &expected_keys.session_key);
+        assert_eq!(complete.export_key(), &export_key);
+    }
+
+    #[test]
+    fn opaque_decoders_reject_invalid_group_elements() {
+        let g = load_golden().wire;
+        // Overwrite the first group element of each message with 0xFF bytes,
+        // which is not a canonical ristretto255 encoding.
+        let corrupt = |hex: &str, element_hex: &str| {
+            let mut wire = decode_hex(hex);
+            let element = decode_hex(element_hex);
+            let at = wire.windows(32).position(|w| w == &element[..32]).unwrap();
+            wire[at..at + 32].fill(0xFF);
+            wire
+        };
+        let inp = load_golden().inputs;
+        let malformed = |res: Result<(), CryptoError>| {
+            assert!(
+                matches!(res, Err(CryptoError::MalformedRecord(_))),
+                "{res:?}"
+            );
+        };
+
+        malformed(
+            HybridRegistrationStart::from_bytes(&corrupt(
+                &g.hybrid_registration_start_hex,
+                &inp.registration_request_hex,
+            ))
+            .map(|_| ()),
+        );
+        malformed(
+            HybridRegistrationResponse::from_bytes(&corrupt(
+                &g.hybrid_registration_response_hex,
+                &inp.registration_response_hex,
+            ))
+            .map(|_| ()),
+        );
+        malformed(
+            HybridRegistrationFinish::from_bytes(&corrupt(
+                &g.hybrid_registration_finish_hex,
+                &inp.registration_upload_hex,
+            ))
+            .map(|_| ()),
+        );
+        malformed(
+            HybridLoginStart::from_bytes(&corrupt(&g.hybrid_login_start_hex, &inp.ke1_hex))
+                .map(|_| ()),
+        );
+        malformed(
+            HybridLoginResponse::from_bytes(&corrupt(&g.hybrid_login_response_hex, &inp.ke2_hex))
+                .map(|_| ()),
+        );
+    }
+
     #[test]
     fn opaque_rng_failure_propagates_as_rng_failed_everywhere_without_panic_or_hang() {
         let pw = MasterPassword::new("rng-failure-test-password").unwrap();
