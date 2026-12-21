@@ -6,6 +6,10 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+argon2.workspace = true
+# Enable `zeroize` on argon2's transitive `blake2` states so internal BLAKE2b
+# digest buffers are wiped on drop.
+blake2.workspace = true
 chacha20poly1305.workspace = true
 ed25519-dalek.workspace = true
 getrandom.workspace = true
@@ -19,6 +23,7 @@ sha2.workspace = true
 sha3.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
+unicode-normalization.workspace = true
 x-wing.workspace = true
 zeroize.workspace = true
 
