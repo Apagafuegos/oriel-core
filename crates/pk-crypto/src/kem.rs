@@ -182,13 +182,8 @@ impl XWingPublicKey {
         eseed: &[u8; XWING_ESEED_LEN],
     ) -> (XWingCiphertext, XWingSharedSecret) {
         let (ct, mut raw_ss) = self.inner.encapsulate_deterministic(eseed.into());
-        let mut ct_vec = vec![0u8; XWING_CIPHERTEXT_LEN];
-        ct_vec.copy_from_slice(ct.as_slice());
-        // Exact length `XWING_CIPHERTEXT_LEN` is guaranteed by `ct_vec`.
-        let boxed_ct: Box<[u8; XWING_CIPHERTEXT_LEN]> = match ct_vec.into_boxed_slice().try_into() {
-            Ok(arr) => arr,
-            Err(_) => unreachable!("ct_vec was allocated with exact XWING_CIPHERTEXT_LEN"),
-        };
+        let mut boxed_ct = Box::new([0u8; XWING_CIPHERTEXT_LEN]);
+        boxed_ct.copy_from_slice(ct.as_slice());
 
         let mut inner =
             SecretBytes::<XWING_SHARED_SECRET_LEN>::from_array([0u8; XWING_SHARED_SECRET_LEN]);
@@ -228,12 +223,8 @@ impl XWingCiphertext {
                 actual: bytes.len(),
             });
         }
-        let mut buf = vec![0u8; XWING_CIPHERTEXT_LEN];
-        buf.copy_from_slice(bytes);
-        let boxed: Box<[u8; XWING_CIPHERTEXT_LEN]> = match buf.into_boxed_slice().try_into() {
-            Ok(arr) => arr,
-            Err(_) => unreachable!("buf was allocated with exact XWING_CIPHERTEXT_LEN"),
-        };
+        let mut boxed = Box::new([0u8; XWING_CIPHERTEXT_LEN]);
+        boxed.copy_from_slice(bytes);
         Ok(Self { bytes: boxed })
     }
 
@@ -450,6 +441,36 @@ mod tests {
             );
             assert_eq!(ss_enc, ss_dec);
         }
+    }
+
+    /// Pins the HKDF labels, field order and length encoding. Stored key wraps
+    /// depend on these bytes. The expected values were computed with Python's
+    /// `hmac` and `hashlib` from the first X-Wing draft vector.
+    #[test]
+    fn derived_keys_match_independent_golden_vector() {
+        let vectors: Vec<XWingDraftVector> =
+            serde_json::from_str(include_str!("../../../test-vectors/xwing_draft.json")).unwrap();
+        let sk = XWingSecretKey::from_seed_bytes(&decode_hex(&vectors[0].seed)).unwrap();
+        let pk = sk.public_key();
+        let ct = XWingCiphertext::from_bytes(&decode_hex(&vectors[0].ct)).unwrap();
+        let ss = sk.decapsulate(&ct);
+        let purpose = "pk-org-collection-key-wrap-v1";
+
+        let wrapping_key = ss.derive_wrapping_key(purpose, &pk, &ct).unwrap();
+        assert_eq!(
+            wrapping_key.expose().as_slice(),
+            decode_hex("54864faa3fb347a711dcb2101d1956a67dce82d0154f5776fe6eac6a912ae8c5")
+        );
+        // Longer than one SHA-512 block, so HKDF expansion is covered too.
+        let subkey = ss.derive_subkey::<80>(purpose, &pk, &ct).unwrap();
+        assert_eq!(
+            subkey.expose().as_slice(),
+            decode_hex(
+                "0e42e4d0de1cd60c06981675592f906a526a53e0224c8193eff38bb8ee1c54a3\
+             ceaaf72d1d737ac3d050caa66264e00c057ae190ecae9588fb8925e5447ec2ab\
+             adc0922d79075d21634494dcf3451604"
+            )
+        );
     }
 
     #[test]

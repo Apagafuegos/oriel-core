@@ -17,6 +17,7 @@ publish = false
 
 [workspace.dependencies]
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+curve25519-dalek = { version = "5.1.0", default-features = false }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize"] }
 getrandom = { version = "0.4.4", default-features = false }
 hkdf = { version = "0.13.0", default-features = false }

@@ -459,6 +459,44 @@ fn hybrid_ed25519_rfc8032_and_strict_verification_kat_vectors() {
     assert!(saw_valid && saw_strict_rejected);
 }
 
+/// The C2SP non-canonical keys are also small-order, so the weak-key check
+/// rejects them first. These are full-order points whose y coordinate is
+/// encoded as `p + y`, which only the canonical-encoding check can catch.
+#[test]
+fn hybrid_verifying_key_rejects_non_canonical_full_order_ed25519_keys() {
+    let decode = |ed25519: &[u8; 32]| {
+        let mut wire = vec![0u8; HYBRID_VERIFYING_KEY_LEN];
+        wire[0] = HYBRID_SIG_SUITE_V1;
+        wire[1..1 + ED25519_PUBLIC_KEY_LEN].copy_from_slice(ed25519);
+        HybridVerifyingKey::from_bytes(&wire)
+    };
+
+    let mut covered = 0;
+    for y in 0u8..19 {
+        // p = 2^255 - 19, so p + y is 0xED + y followed by 0xFF.. and 0x7F.
+        let mut non_canonical = [0xFFu8; 32];
+        non_canonical[0] = 0xED + y;
+        non_canonical[31] = 0x7F;
+        let Ok(key) = ed25519_dalek::VerifyingKey::from_bytes(&non_canonical) else {
+            continue; // not a point on the curve
+        };
+        if key.is_weak() {
+            continue;
+        }
+        covered += 1;
+        assert!(matches!(
+            decode(&non_canonical),
+            Err(CryptoError::InvalidPublicKey(_))
+        ));
+
+        // The same point in its canonical encoding is accepted.
+        let mut canonical = [0u8; 32];
+        canonical[0] = y;
+        assert!(decode(&canonical).is_ok());
+    }
+    assert!(covered > 0, "no full-order non-canonical point was tested");
+}
+
 // ============================================================================
 // X-Wing Hybrid KEM Behavior Tests
 // ============================================================================

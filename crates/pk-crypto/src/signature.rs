@@ -696,4 +696,50 @@ mod tests {
             .verify(&v.context, v.message_utf8.as_bytes(), &decoded_sig)
             .unwrap();
     }
+
+    /// A key holder can craft an Ed25519 half with a small-order `R` that
+    /// ordinary verification accepts. Strict verification must reject it.
+    #[test]
+    fn hybrid_verify_uses_strict_ed25519_verification() {
+        use curve25519_dalek::Scalar;
+        use ed25519_dalek::Verifier;
+
+        let (context, message) = ("pk-strict-check-v1", b"message");
+        let sk = HybridSigningKey::generate().unwrap();
+        let vk = sk.verifying_key();
+        let mut buf = [0u8; MAX_M_PRIME_LEN];
+        let len = build_message_representative(
+            HybridSignatureSuite::Ed25519MlDsa65,
+            &vk.inner.pk_hash,
+            context,
+            message,
+            &mut buf,
+        )
+        .unwrap();
+        let m_prime = &buf[..len];
+
+        // Nonce r = 0 gives R = identity and s = H(R || A || M') * a.
+        let mut r_identity = [0u8; 32];
+        r_identity[0] = 1;
+        let challenge = Sha512::new()
+            .chain_update(r_identity)
+            .chain_update(vk.inner.ed25519.as_bytes())
+            .chain_update(m_prime)
+            .finalize();
+        let mut wide = [0u8; 64];
+        wide.copy_from_slice(challenge.as_slice());
+        let secret = ed25519_dalek::SigningKey::from_bytes(sk.ed25519_seed.expose()).to_scalar();
+        let s = Scalar::from_bytes_mod_order_wide(&wide) * secret;
+
+        let mut signature = sk.sign(context, message).unwrap();
+        signature.inner.ed25519[..32].copy_from_slice(&r_identity);
+        signature.inner.ed25519[32..].copy_from_slice(&s.to_bytes());
+
+        let ed_half = ed25519_dalek::Signature::from_bytes(&signature.inner.ed25519);
+        assert!(vk.inner.ed25519.verify(m_prime, &ed_half).is_ok());
+        assert_eq!(
+            vk.verify(context, message, &signature),
+            Err(CryptoError::SignatureVerificationFailed)
+        );
+    }
 }
