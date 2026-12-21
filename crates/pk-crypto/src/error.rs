@@ -77,4 +77,43 @@ pub enum CryptoError {
     /// Key derivation failed (for example, invalid HKDF output length).
     #[error("key derivation failed")]
     KeyDerivationFailed,
+
+    /// Master password failed normalization or policy validation (empty,
+    /// too long, control character, or Unicode noncharacter).
+    #[error("invalid master password: {0}")]
+    InvalidPassword(&'static str),
+
+    /// Argon2id KDF parameters are outside the hardcoded minimum security
+    /// floors or upper DoS bounds.
+    #[error("KDF parameters outside allowed security and DoS bounds")]
+    WeakKdfParameters,
+
+    /// Envelope's `kdf_id` header does not match the expected record type.
+    #[error("unexpected envelope kdf_id: expected {expected}, got {actual}")]
+    UnexpectedKdf {
+        /// Required `kdf_id` for this record type.
+        expected: u8,
+        /// Actual `kdf_id` present in the envelope header.
+        actual: u8,
+    },
+
+    /// Record carries an unknown or unsupported outer format version.
+    #[error("unsupported record version: {0}")]
+    UnsupportedRecordVersion(u8),
+
+    /// Wire-encoded record failed strict structural or canonical decoding.
+    #[error("malformed record: {0}")]
+    MalformedRecord(&'static str),
+
+    /// Session blob has reached or passed its absolute expiry timestamp.
+    #[error("session blob expired")]
+    SessionExpired,
+
+    /// Session blob creation timestamp is in the future relative to caller time.
+    #[error("session blob is not yet valid")]
+    SessionNotYetValid,
+
+    /// Session blob belongs to a different account than requested.
+    #[error("session blob account mismatch")]
+    AccountMismatch,
 }

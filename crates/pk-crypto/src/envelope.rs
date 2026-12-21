@@ -320,7 +320,7 @@ impl CipherEnvelope {
         })
     }
 
-    fn seal_with_material(
+    pub(crate) fn seal_with_material(
         wrapping_key: &WrappingKey,
         dek: &ItemDek,
         dek_nonce: Nonce24,
@@ -433,7 +433,30 @@ fn aead_decrypt_xchacha20poly1305(
     Ok(SecretVec::new(plaintext))
 }
 
-fn decode_canonical_u8(d: &mut minicbor::Decoder<'_>) -> Result<u8, CryptoError> {
+pub(crate) fn decode_canonical_array_len(
+    d: &mut minicbor::Decoder<'_>,
+) -> Result<u64, CryptoError> {
+    match d.datatype() {
+        Ok(Type::Array) => {}
+        _ => {
+            return Err(CryptoError::MalformedRecord(
+                "expected definite-length CBOR array",
+            ));
+        }
+    }
+    let start = d.position();
+    let array_len = d
+        .array()
+        .map_err(|_| CryptoError::MalformedRecord("invalid CBOR array header"))?
+        .ok_or(CryptoError::MalformedRecord(
+            "indefinite-length CBOR array is not allowed",
+        ))?;
+    verify_canonical_head_len(array_len, d.position() - start)
+        .map_err(|_| CryptoError::MalformedRecord("non-canonical CBOR array length"))?;
+    Ok(array_len)
+}
+
+pub(crate) fn decode_canonical_u8(d: &mut minicbor::Decoder<'_>) -> Result<u8, CryptoError> {
     match d.datatype() {
         Ok(Type::U8) => {}
         _ => {
@@ -451,7 +474,28 @@ fn decode_canonical_u8(d: &mut minicbor::Decoder<'_>) -> Result<u8, CryptoError>
     Ok(value)
 }
 
-fn decode_canonical_bytes<'a>(d: &mut minicbor::Decoder<'a>) -> Result<&'a [u8], CryptoError> {
+pub(crate) fn decode_canonical_u64(d: &mut minicbor::Decoder<'_>) -> Result<u64, CryptoError> {
+    match d.datatype() {
+        Ok(Type::U8 | Type::U16 | Type::U32 | Type::U64) => {}
+        _ => {
+            return Err(CryptoError::MalformedRecord(
+                "expected canonical CBOR unsigned integer",
+            ));
+        }
+    }
+    let start = d.position();
+    let value = d
+        .u64()
+        .map_err(|_| CryptoError::MalformedRecord("invalid CBOR unsigned integer"))?;
+    let consumed = d.position() - start;
+    verify_canonical_head_len(value, consumed)
+        .map_err(|_| CryptoError::MalformedRecord("non-canonical CBOR unsigned integer"))?;
+    Ok(value)
+}
+
+pub(crate) fn decode_canonical_bytes<'a>(
+    d: &mut minicbor::Decoder<'a>,
+) -> Result<&'a [u8], CryptoError> {
     match d.datatype() {
         Ok(Type::Bytes) => {}
         _ => {
@@ -466,6 +510,27 @@ fn decode_canonical_bytes<'a>(d: &mut minicbor::Decoder<'a>) -> Result<&'a [u8],
         .map_err(|_| CryptoError::MalformedEnvelope("invalid CBOR byte string"))?;
     let head_len = (d.position() - start) - slice.len();
     verify_canonical_head_len(slice.len() as u64, head_len)?;
+    Ok(slice)
+}
+
+pub(crate) fn decode_canonical_str<'a>(
+    d: &mut minicbor::Decoder<'a>,
+) -> Result<&'a str, CryptoError> {
+    match d.datatype() {
+        Ok(Type::String) => {}
+        _ => {
+            return Err(CryptoError::MalformedRecord(
+                "expected definite-length CBOR text string",
+            ));
+        }
+    }
+    let start = d.position();
+    let slice = d
+        .str()
+        .map_err(|_| CryptoError::MalformedRecord("invalid CBOR text string"))?;
+    let head_len = (d.position() - start) - slice.len();
+    verify_canonical_head_len(slice.len() as u64, head_len)
+        .map_err(|_| CryptoError::MalformedRecord("non-canonical CBOR text string length"))?;
     Ok(slice)
 }
 
