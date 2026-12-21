@@ -1,0 +1,151 @@
+//! Versioned `postcard` IPC envelopes for Desktop <-> Native Messaging Host <->
+//! Extension / Agent communication (CR-3 & CR-5).
+
+use serde::{Deserialize, Serialize};
+
+use crate::IpcError;
+
+/// Current IPC envelope wire version (`v = 1`).
+pub const IPC_PROTOCOL_VERSION: u16 = 1;
+
+/// Maximum serialized IPC frame size in bytes (1 MiB, per CR-3).
+pub const MAX_IPC_FRAME_BYTES: usize = 1024 * 1024;
+
+/// Versioned top-level IPC envelope.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IpcEnvelope {
+    pub v: u16,
+    pub message: IpcMessage,
+}
+
+impl IpcEnvelope {
+    /// Wrap `message` in a v1 [`IpcEnvelope`].
+    #[must_use]
+    pub const fn v1(message: IpcMessage) -> Self {
+        Self {
+            v: IPC_PROTOCOL_VERSION,
+            message,
+        }
+    }
+}
+
+/// Canonical IPC message variants.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IpcMessage {
+    /// `bridge/hello`
+    BridgeHello {
+        client_name: String,
+        client_version: String,
+    },
+    /// `unlock/request`
+    UnlockRequest { request_id: String, reason: String },
+    /// Response to `unlock/request` carrying a caller-sealed session blob.
+    UnlockResponse {
+        request_id: String,
+        sealed_session_blob: Option<Vec<u8>>,
+    },
+    /// `lock/broadcast`
+    LockBroadcast { reason: String },
+    /// `vault/changed`
+    VaultChanged { revision_id: u64 },
+    /// `fill/open` — carries no secret, only item/URI reference for launcher handoff.
+    FillOpen {
+        request_id: String,
+        item_id: String,
+        uri: String,
+        expires_at: u64,
+    },
+    /// Canonical `agent/fill` request (CR-5).
+    AgentFillRequest {
+        request_id: String,
+        pk_ref: String,
+        item_id: String,
+        fields: Vec<FieldKind>,
+        target_tab_selector: TargetTabSelector,
+        policy: FillPolicy,
+        grant_cbor: Vec<u8>,
+        grant_signature: Vec<u8>,
+    },
+    /// Canonical `agent/fill` result using `filled_field_kinds` (CR-5).
+    AgentFillResult(AgentFillOutcome),
+}
+
+/// Autofill field kinds referenced in `agent/fill`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FieldKind {
+    Username,
+    Password,
+    Totp,
+    ApiKey,
+    CustomField,
+}
+
+/// Target browser tab selector for `agent/fill`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TargetTabSelector {
+    Active,
+    Origin(String),
+    TabId(u32),
+}
+
+/// Submission policy for `agent/fill`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FillPolicy {
+    FillOnly,
+    FillAndSubmit,
+}
+
+/// Outcome of an `agent/fill` request (CR-5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgentFillOutcome {
+    Ok {
+        origin: String,
+        title: Option<String>,
+        filled_field_kinds: Vec<FieldKind>,
+        submitted: bool,
+        exposure: String,
+    },
+    Err {
+        code: AgentFillErrorCode,
+    },
+}
+
+/// Canonical error codes for `agent/fill` (CR-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgentFillErrorCode {
+    OriginMismatch,
+    PolicyDenied,
+    VaultLocked,
+    TargetNotFound,
+    TargetAmbiguous,
+    GrantExpired,
+    UntrustedPeer,
+    NoticeBlocked,
+    AutomationControlled,
+    FieldsNotFound,
+}
+
+/// Serialize `envelope` with `postcard`, enforcing [`MAX_IPC_FRAME_BYTES`].
+pub fn encode_envelope(envelope: &IpcEnvelope) -> Result<Vec<u8>, IpcError> {
+    if envelope.v != IPC_PROTOCOL_VERSION {
+        return Err(IpcError::UnsupportedVersion(envelope.v));
+    }
+    let bytes = postcard::to_allocvec(envelope).map_err(|_| IpcError::Codec)?;
+    if bytes.len() > MAX_IPC_FRAME_BYTES {
+        return Err(IpcError::FrameTooLarge);
+    }
+    Ok(bytes)
+}
+
+/// Deserialize a `postcard` [`IpcEnvelope`], enforcing [`MAX_IPC_FRAME_BYTES`]
+/// and [`IPC_PROTOCOL_VERSION`].
+pub fn decode_envelope(bytes: &[u8]) -> Result<IpcEnvelope, IpcError> {
+    if bytes.len() > MAX_IPC_FRAME_BYTES {
+        return Err(IpcError::FrameTooLarge);
+    }
+    let envelope: IpcEnvelope = postcard::from_bytes(bytes).map_err(|_| IpcError::Codec)?;
+    if envelope.v != IPC_PROTOCOL_VERSION {
+        return Err(IpcError::UnsupportedVersion(envelope.v));
+    }
+    Ok(envelope)
+}
