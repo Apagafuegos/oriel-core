@@ -71,7 +71,7 @@ test("a wrong password fails without a hint", async () => {
 
 test("the desktop app is recognized after a restart", async () => {
   const connect = async (identity, pinned) => {
-    const start = core.bridge_handshake_start();
+    const start = core.bridge_handshake_start(identity);
     const [reply] = await peer("bridge-step", start.message);
     const finish = core.bridge_handshake_finish(start.handle, identity, reply, pinned);
     const [words] = await peer("bridge-finish", finish.message);
@@ -94,6 +94,26 @@ test("the desktop app is recognized after a restart", async () => {
   await assert.rejects(connect(core.bridge_identity_create(), stranger), {
     message: "untrusted peer",
   });
+});
+
+test("the desktop app unlocks only the request that it answers", async () => {
+  const account = Buffer.from("jane");
+  const userKey = new Uint8Array(32).fill(7);
+  const request = core.bridge_unlock_start();
+  const [sealed] = await peer("unlock", request.message, account, userKey);
+
+  // Through the message, because its JSON form is what an application handles.
+  const message = {
+    "unlock/request": { request_id: "r1", reason: "unlock", response_key: [...request.message] },
+  };
+  const encoded = core.bridge_encode(JSON.stringify(message));
+  assert.deepEqual(JSON.parse(core.bridge_decode(encoded)), message);
+
+  const other = core.bridge_unlock_start();
+  assert.throws(() => core.bridge_unlock_finish(other.handle, "jane", sealed, 150n));
+  const session = core.bridge_unlock_finish(request.handle, "jane", sealed, 150n);
+  assert.ok(core.lock(session));
+  assert.throws(() => core.bridge_unlock_finish(request.handle, "jane", sealed, 150n));
 });
 
 test("a grant fills only where and as often as it says", async () => {

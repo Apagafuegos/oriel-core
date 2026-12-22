@@ -43,11 +43,17 @@ pub enum IpcMessage {
     },
     /// `unlock/request`
     #[serde(rename = "unlock/request")]
-    UnlockRequest { request_id: String, reason: String },
-    /// Response to `unlock/request` carrying a caller-sealed session blob.
+    UnlockRequest {
+        request_id: String,
+        reason: String,
+        /// [`crate::UnlockKey::public_key`], new for every request (CR-8).
+        response_key: Vec<u8>,
+    },
+    /// Response to `unlock/request`.
     #[serde(rename = "unlock/response")]
     UnlockResponse {
         request_id: String,
+        /// [`crate::seal_unlock_session`], or `None` if the user said no.
         sealed_session_blob: Option<Vec<u8>>,
     },
     /// `lock/broadcast`
