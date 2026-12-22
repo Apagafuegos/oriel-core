@@ -112,6 +112,14 @@ mod tests {
     }
 
     #[test]
+    fn nothing_may_follow_an_envelope() {
+        let envelope = IpcEnvelope::v1(IpcMessage::VaultChanged { revision_id: 7 });
+        let mut bytes = encode_envelope(&envelope).unwrap();
+        bytes.push(0);
+        assert_eq!(decode_envelope(&bytes).unwrap_err(), IpcError::Codec);
+    }
+
+    #[test]
     fn wire_positions_of_messages_never_change() {
         let message = |message| encode_envelope(&IpcEnvelope::v1(message)).unwrap();
         // Version, position of the variant, content.

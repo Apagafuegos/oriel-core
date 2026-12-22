@@ -1,7 +1,7 @@
 //! Versioned `postcard` IPC envelopes for Desktop <-> Native Messaging Host <->
 //! Extension / Agent communication (CR-3 & CR-5).
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::IpcError;
 
@@ -158,13 +158,22 @@ pub fn encode_envelope(envelope: &IpcEnvelope) -> Result<Vec<u8>, IpcError> {
     Ok(bytes)
 }
 
-/// Deserialize a `postcard` [`IpcEnvelope`], enforcing [`MAX_IPC_FRAME_BYTES`]
-/// and [`IPC_PROTOCOL_VERSION`].
-pub fn decode_envelope(bytes: &[u8]) -> Result<IpcEnvelope, IpcError> {
+/// Deserialize what an untrusted peer has sent. `postcard` itself ignores
+/// whatever follows the value.
+pub(crate) fn decode_exact<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, IpcError> {
     if bytes.len() > MAX_IPC_FRAME_BYTES {
         return Err(IpcError::FrameTooLarge);
     }
-    let envelope: IpcEnvelope = postcard::from_bytes(bytes).map_err(|_| IpcError::Codec)?;
+    match postcard::take_from_bytes(bytes) {
+        Ok((value, [])) => Ok(value),
+        _ => Err(IpcError::Codec),
+    }
+}
+
+/// Deserialize a `postcard` [`IpcEnvelope`], enforcing [`MAX_IPC_FRAME_BYTES`]
+/// and [`IPC_PROTOCOL_VERSION`].
+pub fn decode_envelope(bytes: &[u8]) -> Result<IpcEnvelope, IpcError> {
+    let envelope: IpcEnvelope = decode_exact(bytes)?;
     if envelope.v != IPC_PROTOCOL_VERSION {
         return Err(IpcError::UnsupportedVersion(envelope.v));
     }

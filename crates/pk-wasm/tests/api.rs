@@ -333,6 +333,11 @@ fn the_desktop_unlocks_only_the_request_it_answers() {
     let (other, response_key) = api::bridge_unlock_start().unwrap();
     let sealed = seal(&response_key).unwrap();
     assert!(api::bridge_unlock_finish(other, "john", &sealed, 150).is_err());
+    // The failure has used the key up.
+    assert_eq!(
+        api::bridge_unlock_finish(other, "jane", &sealed, 150).unwrap_err(),
+        "invalid unlock key"
+    );
     let (dropped, _) = api::bridge_unlock_start().unwrap();
     assert!(api::bridge_close(dropped) && !api::bridge_close(dropped));
 }

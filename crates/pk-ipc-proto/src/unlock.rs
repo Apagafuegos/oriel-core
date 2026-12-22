@@ -122,6 +122,8 @@ mod tests {
         assert!(open(|_| {}, "jane", 150).is_ok());
         assert!(open(|_| {}, "john", 150).is_err());
         assert!(open(|_| {}, "jane", 200).is_err());
+        assert!(open(|_| {}, "jane", 99).is_err());
+        assert!(open(|it| it.truncate(XWING_CIPHERTEXT_LEN), "jane", 150).is_err());
         assert!(open(|it| it[0] ^= 1, "jane", 150).is_err());
         assert!(open(|it| *it.last_mut().unwrap() ^= 1, "jane", 150).is_err());
         assert!(open(|it| it.push(0), "jane", 150).is_err());
@@ -138,9 +140,11 @@ mod tests {
             auth_epoch: 1,
         };
         let user_key = UserKey::random().unwrap();
-        assert_eq!(
-            seal_unlock_session(&[1; 32], &user_key, &metadata).unwrap_err(),
-            IpcError::Codec
-        );
+        for key in [vec![1; 32], vec![0xff; pk_crypto::XWING_PUBLIC_KEY_LEN]] {
+            assert_eq!(
+                seal_unlock_session(&key, &user_key, &metadata).unwrap_err(),
+                IpcError::Codec
+            );
+        }
     }
 }

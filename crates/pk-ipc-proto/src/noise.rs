@@ -11,7 +11,9 @@
 //! its identity and a random nonce in message 1, the responder adds fresh keys
 //! in message 2, and message 3 opens the commitment. The fingerprint covers
 //! exactly these. An attacker in the middle therefore gets one guess for each
-//! handshake, and **a responder MUST allow only one handshake per pairing**.
+//! handshake, and **both sides MUST allow only one handshake per pairing**: if
+//! it fails, only the user may start another. Otherwise the attacker repeats
+//! the handshake with one side until its words match those of the other.
 
 use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
@@ -20,13 +22,13 @@ use chacha20poly1305::{
 use hkdf::Hkdf;
 use pk_crypto::{
     HYBRID_KEYPAIR_ENCODED_LEN, HybridSignature, HybridSigningKey, HybridVerifyingKey, SecretBytes,
-    UserHybridKeypair, XWingCiphertext, XWingPublicKey, XWingSecretKey, keys::fill_random,
+    UserHybridKeypair, XWingCiphertext, XWingPublicKey, XWingSecretKey,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::{IpcError, MAX_IPC_FRAME_BYTES};
+use crate::{IpcError, MAX_IPC_FRAME_BYTES, envelope::decode_exact};
 
 const HANDSHAKE_SIG_CONTEXT: &str = "pk-noise-xx-hybrid-v2";
 const TRANSCRIPT_DOMAIN: &[u8] = b"pk-noise-xx-hybrid-transcript-v2";
@@ -59,11 +61,7 @@ impl PeerIdentityPublic {
 
     /// Decode a stored identity. Refuses trailing bytes and malformed keys.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, IpcError> {
-        let (identity, rest): (Self, _) =
-            postcard::take_from_bytes(bytes).map_err(|_| IpcError::Codec)?;
-        if !rest.is_empty() {
-            return Err(IpcError::Codec);
-        }
+        let identity: Self = decode_exact(bytes)?;
         XWingPublicKey::from_bytes(&identity.kem_pk).map_err(|_| IpcError::Codec)?;
         HybridVerifyingKey::from_bytes(&identity.sig_pk).map_err(|_| IpcError::Codec)?;
         Ok(identity)
@@ -158,7 +156,7 @@ pub struct HandshakeMsg3 {
 pub struct InitiatorState {
     e_i_sk: XWingSecretKey,
     initiator_id: PeerIdentityPublic,
-    nonce: [u8; 32],
+    nonce: SecretBytes<32>,
     msg1_bytes: Vec<u8>,
 }
 
@@ -293,17 +291,19 @@ fn pairing_fingerprint(h2: &[u8; 64], nonce: &[u8; 32]) -> [&'static str; 5] {
 
 /// Step 1 (Initiator): generate ephemeral X-Wing keypair, commit to
 /// `initiator_id` and a random nonce, and produce Msg 1.
+///
+/// While pairing, call this once per pairing that the user has started, and
+/// never again on your own after a failure.
 pub fn initiator_start(
     initiator_id: &BridgeIdentity,
 ) -> Result<(InitiatorState, Vec<u8>), IpcError> {
     let e_i_sk = XWingSecretKey::generate().map_err(|_| IpcError::Crypto)?;
     let e_i_pk = e_i_sk.public_key();
-    let mut nonce = [0u8; 32];
-    fill_random(&mut nonce).map_err(|_| IpcError::Crypto)?;
+    let nonce = SecretBytes::random().map_err(|_| IpcError::Crypto)?;
     let initiator_id = initiator_id.public();
     let msg1 = HandshakeMsg1 {
         e_i_pk: e_i_pk.to_bytes(),
-        commitment: commit(&initiator_id, &nonce),
+        commitment: commit(&initiator_id, nonce.expose()),
     };
     let msg1_bytes = postcard::to_allocvec(&msg1).map_err(|_| IpcError::Codec)?;
     Ok((
@@ -327,7 +327,7 @@ pub fn responder_step(
     responder_id: &BridgeIdentity,
     msg1_bytes: &[u8],
 ) -> Result<(ResponderState, Vec<u8>), IpcError> {
-    let msg1: HandshakeMsg1 = postcard::from_bytes(msg1_bytes).map_err(|_| IpcError::Codec)?;
+    let msg1: HandshakeMsg1 = decode_exact(msg1_bytes)?;
     let e_i_pk = XWingPublicKey::from_bytes(&msg1.e_i_pk).map_err(|_| IpcError::HandshakeFailed)?;
     let (ct_e, ss_e) = e_i_pk.encapsulate().map_err(|_| IpcError::Crypto)?;
     let k_e = ss_e
@@ -377,7 +377,7 @@ pub fn initiator_finish(
     if i_pub != state.initiator_id {
         return Err(IpcError::HandshakeFailed);
     }
-    let msg2: HandshakeMsg2 = postcard::from_bytes(msg2_bytes).map_err(|_| IpcError::Codec)?;
+    let msg2: HandshakeMsg2 = decode_exact(msg2_bytes)?;
     if let Some(pinned) = pinned_responder
         && pinned != &msg2.responder_id
     {
@@ -411,7 +411,7 @@ pub fn initiator_finish(
         .derive_subkey::<32>("pk-noise-s", &r_kem_pk, &ct_s)
         .map_err(|_| IpcError::Crypto)?;
 
-    let h3 = transcript_h3(&h2, &ct_r, &ct_s, &i_pub, &state.nonce);
+    let h3 = transcript_h3(&h2, &ct_r, &ct_s, &i_pub, state.nonce.expose());
     let sig_i = initiator_id
         .sig_sk
         .sign(HANDSHAKE_SIG_CONTEXT, &h3)
@@ -421,7 +421,7 @@ pub fn initiator_finish(
         ct_r: ct_r.to_bytes(),
         ct_s: ct_s.to_bytes(),
         initiator_id: i_pub,
-        nonce: state.nonce,
+        nonce: *state.nonce.expose(),
         sig_i: sig_i.to_bytes().to_vec(),
     };
     let msg3_bytes = postcard::to_allocvec(&msg3).map_err(|_| IpcError::Codec)?;
@@ -434,7 +434,7 @@ pub fn initiator_finish(
             send_counter: 0,
             recv_counter: 0,
             handshake_hash: keys.hhash,
-            fingerprint: pairing_fingerprint(&h2, &state.nonce),
+            fingerprint: pairing_fingerprint(&h2, state.nonce.expose()),
             peer_id: msg2.responder_id,
         },
         msg3_bytes,
@@ -450,12 +450,14 @@ pub fn responder_finish(
     msg3_bytes: &[u8],
     pinned_initiator: Option<&PeerIdentityPublic>,
 ) -> Result<NoiseTransport, IpcError> {
-    let msg3: HandshakeMsg3 = postcard::from_bytes(msg3_bytes).map_err(|_| IpcError::Codec)?;
+    let msg3: HandshakeMsg3 = decode_exact(msg3_bytes)?;
     if let Some(pinned) = pinned_initiator
         && pinned != &msg3.initiator_id
     {
         return Err(IpcError::UntrustedPeer);
     }
+    // Whoever pairs stores this key, although the handshake does not use it.
+    XWingPublicKey::from_bytes(&msg3.initiator_id.kem_pk).map_err(|_| IpcError::HandshakeFailed)?;
     if commit(&msg3.initiator_id, &msg3.nonce) != state.commitment {
         return Err(IpcError::HandshakeFailed);
     }
@@ -592,7 +594,7 @@ mod tests {
     fn message_3_cannot_replace_what_message_1_committed_to() {
         assert!(finish_with(|_, _| {}).is_ok());
         assert_eq!(
-            finish_with(|state, _| state.nonce[0] ^= 1).unwrap_err(),
+            finish_with(|state, _| state.nonce.expose_mut()[0] ^= 1).unwrap_err(),
             IpcError::HandshakeFailed
         );
         assert_eq!(
@@ -606,6 +608,83 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_identity_is_refused_even_if_it_was_committed_to() {
+        let initiator = BridgeIdentity::generate().unwrap();
+        let responder = BridgeIdentity::generate().unwrap();
+        let (state, m1) = initiator_start(&initiator).unwrap();
+        let mut broken = initiator.public();
+        broken.kem_pk.clear();
+        let mut m1: HandshakeMsg1 = decode_exact(&m1).unwrap();
+        m1.commitment = commit(&broken, state.nonce.expose());
+        let m1 = postcard::to_allocvec(&m1).unwrap();
+        let (pending, m2) = responder_step(&responder, &m1).unwrap();
+        let state = InitiatorState {
+            msg1_bytes: m1,
+            ..state
+        };
+        let h2 = pending.transcript_after_m2;
+        let (_, m3) = initiator_finish(state, &initiator, &m2, None).unwrap();
+        let mut m3: HandshakeMsg3 = decode_exact(&m3).unwrap();
+        let [ct_r, ct_s] = [&m3.ct_r, &m3.ct_s].map(|it| XWingCiphertext::from_bytes(it).unwrap());
+        let h3 = transcript_h3(&h2, &ct_r, &ct_s, &broken, &m3.nonce);
+        let signature = initiator.sig_sk.sign(HANDSHAKE_SIG_CONTEXT, &h3).unwrap();
+        m3.initiator_id = broken;
+        m3.sig_i = signature.to_bytes().to_vec();
+        let m3 = postcard::to_allocvec(&m3).unwrap();
+        assert_eq!(
+            responder_finish(pending, &responder, &m3, None).unwrap_err(),
+            IpcError::HandshakeFailed
+        );
+    }
+
+    #[test]
+    fn nothing_may_follow_a_handshake_message() {
+        let initiator = BridgeIdentity::generate().unwrap();
+        let responder = BridgeIdentity::generate().unwrap();
+        let longer = |message: &[u8]| [message, &[0]].concat();
+
+        let (state, m1) = initiator_start(&initiator).unwrap();
+        assert_eq!(
+            responder_step(&responder, &longer(&m1)).err(),
+            Some(IpcError::Codec)
+        );
+        let (_, m2) = responder_step(&responder, &m1).unwrap();
+        assert_eq!(
+            initiator_finish(state, &initiator, &longer(&m2), None).err(),
+            Some(IpcError::Codec)
+        );
+        let (state, m1) = initiator_start(&initiator).unwrap();
+        let (pending, m2) = responder_step(&responder, &m1).unwrap();
+        let (_, m3) = initiator_finish(state, &initiator, &m2, None).unwrap();
+        assert_eq!(
+            responder_finish(pending, &responder, &longer(&m3), None).err(),
+            Some(IpcError::Codec)
+        );
+    }
+
+    #[test]
+    fn a_commitment_changed_on_the_way_ends_the_handshake() {
+        let initiator = BridgeIdentity::generate().unwrap();
+        let responder = BridgeIdentity::generate().unwrap();
+        let (state, m1) = initiator_start(&initiator).unwrap();
+        let mut changed: HandshakeMsg1 = decode_exact(&m1).unwrap();
+        changed.commitment[0] ^= 1;
+        let changed = postcard::to_allocvec(&changed).unwrap();
+        let (_, m2) = responder_step(&responder, &changed).unwrap();
+        assert_eq!(
+            initiator_finish(state, &initiator, &m2, None).err(),
+            Some(IpcError::HandshakeFailed)
+        );
+    }
+
+    #[test]
+    fn the_words_depend_on_both_sides() {
+        let words = pairing_fingerprint(&[1; 64], &[2; 32]);
+        assert_ne!(words, pairing_fingerprint(&[3; 64], &[2; 32]));
+        assert_ne!(words, pairing_fingerprint(&[1; 64], &[3; 32]));
+    }
+
+    #[test]
     fn varying_message_3_does_not_change_the_words() {
         let initiator = BridgeIdentity::generate().unwrap();
         let responder = BridgeIdentity::generate().unwrap();
@@ -614,7 +693,7 @@ mod tests {
         let again = InitiatorState {
             e_i_sk: XWingSecretKey::from_seed_bytes(state.e_i_sk.expose_seed()).unwrap(),
             initiator_id: state.initiator_id.clone(),
-            nonce: state.nonce,
+            nonce: SecretBytes::from_array(*state.nonce.expose()),
             msg1_bytes: state.msg1_bytes.clone(),
         };
         let (first, first_m3) = initiator_finish(state, &initiator, &m2, None).unwrap();
