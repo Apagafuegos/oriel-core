@@ -38,8 +38,8 @@ allow = [
 ]
 confidence-threshold = 0.8
 
-# Workspace crates have `publish = false` and omit `license` until the project
-# license is decided in the planning hub. All external crates remain strictly checked.
+# Workspace crates have `publish = false` and are licensed under `LICENSE`.
+# All external crates remain strictly checked.
 [licenses.private]
 ignore = true
 
