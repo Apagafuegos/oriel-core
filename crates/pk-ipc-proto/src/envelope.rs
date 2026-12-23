@@ -53,6 +53,10 @@ pub enum IpcMessage {
     #[serde(rename = "unlock/response")]
     UnlockResponse {
         request_id: String,
+        /// Account of the session, or `None` if the user said no. It lets the
+        /// other side tell a different account from a damaged answer. Only the
+        /// seal proves the account, so opening checks it again.
+        account_id: Option<String>,
         /// [`crate::seal_unlock_session`], or `None` if the user said no.
         sealed_session_blob: Option<Vec<u8>>,
     },

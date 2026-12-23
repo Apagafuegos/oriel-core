@@ -65,6 +65,16 @@ mod tests {
                 reason: "autofill".into(),
                 response_key: vec![7, 8, 9],
             },
+            IpcMessage::UnlockResponse {
+                request_id: "req-1".into(),
+                account_id: Some("jane".into()),
+                sealed_session_blob: Some(vec![1, 2, 3]),
+            },
+            IpcMessage::UnlockResponse {
+                request_id: "req-1".into(),
+                account_id: None,
+                sealed_session_blob: None,
+            },
             IpcMessage::LockBroadcast {
                 reason: "idle".into(),
             },

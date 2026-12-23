@@ -108,6 +108,15 @@ test("the desktop app unlocks only the request that it answers", async () => {
   };
   const encoded = core.bridge_encode(JSON.stringify(message));
   assert.deepEqual(JSON.parse(core.bridge_decode(encoded)), message);
+  const answer = {
+    "unlock/response": {
+      request_id: "r1",
+      account_id: "jane",
+      sealed_session_blob: [...sealed],
+    },
+  };
+  const answered = core.bridge_encode(JSON.stringify(answer));
+  assert.deepEqual(JSON.parse(core.bridge_decode(answered)), answer);
 
   const other = core.bridge_unlock_start();
   assert.throws(() => core.bridge_unlock_finish(other.handle, "jane", sealed, 150n));
