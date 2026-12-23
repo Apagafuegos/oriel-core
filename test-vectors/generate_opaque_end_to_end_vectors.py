@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Independent end-to-end OPAQUE vector for the pk-crypto v1 login suite.
+"""Independent end-to-end OPAQUE vector for the oriel-crypto v1 login suite.
 
 `generate_opaque_hybrid_vectors.py` feeds RFC 9807 messages through the hybrid
-layer, so it cannot show whether pk-crypto gives OPAQUE the right inputs. This
+layer, so it cannot show whether oriel-crypto gives OPAQUE the right inputs. This
 script pins those inputs: the account's Argon2id parameters, the KSF salt, the
 credential identifier, both identities and the login context.
 
@@ -357,7 +357,7 @@ def server_response(
 
 
 # ---------------------------------------------------------------------------
-# Self-test against RFC 9807, then the pk-crypto vector
+# Self-test against RFC 9807, then the oriel-crypto vector
 # ---------------------------------------------------------------------------
 
 

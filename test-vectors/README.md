@@ -1,6 +1,6 @@
-# `pk-core` Cryptographic Test Vectors
+# `oriel-core` Cryptographic Test Vectors
 
-Published Known-Answer Test (KAT) vectors and pinned format vectors used by `pk-crypto`.
+Published Known-Answer Test (KAT) vectors and pinned format vectors used by `oriel-crypto`.
 Every published vector file is extracted directly from its authoritative source without modifying expected outputs.
 
 ## Files & Sources
@@ -39,7 +39,7 @@ Every published vector file is extracted directly from its authoritative source 
 
 ### 5. `pk_hybrid_sig_v1_golden.json`
 - **Algorithm:** `pk` Hybrid Signature Suite v1 (`suite_id = 1`, `Ed25519 + ML-DSA-65`)
-- **Provenance:** Independently generated outside `pk-crypto` using OpenSSL 3.5.5 (`EVP_PKEY_ML_DSA_65`, `deterministic:1`, `context-string:pk-hybrid-sig-v1`), Python `cryptography` 46.0.5 (`Ed25519PrivateKey`), and Python `hashlib.sha512`, seeded from RFC 8032 `TEST 1` (`ed25519_seed`) and NIST ACVP `ML-DSA-keyGen-FIPS204` `tcId = 26` (`mldsa65_seed`). Pins `verifying_key`, `pk_hash`, `message_representative` (`M'`), and the deterministic v1 wire `signature`.
+- **Provenance:** Independently generated outside `oriel-crypto` using OpenSSL 3.5.5 (`EVP_PKEY_ML_DSA_65`, `deterministic:1`, `context-string:pk-hybrid-sig-v1`), Python `cryptography` 46.0.5 (`Ed25519PrivateKey`), and Python `hashlib.sha512`, seeded from RFC 8032 `TEST 1` (`ed25519_seed`) and NIST ACVP `ML-DSA-keyGen-FIPS204` `tcId = 26` (`mldsa65_seed`). Pins `verifying_key`, `pk_hash`, `message_representative` (`M'`), and the deterministic v1 wire `signature`.
 
 ### 6. `pk_key_hierarchy_v1_golden.json`
 - **Algorithms & Formats:**
@@ -48,7 +48,7 @@ Every published vector file is extracted directly from its authoritative source 
   - `MasterPassword` normalization vectors (NFC/NFD, non-ASCII `Zs` spaces, case/edge spaces, CJK, ZWJ emoji)
   - All 5 `UserKey` HKDF-SHA-512 subkeys (`ItemWrapKey`, `LocalDbKey`, `DomainIndexKey`, `ReuseIndexKey`, `HybridKeypairWrapKey`)
   - `AccountWrap` (`kdf_id = 0`), `DeviceUnlockRecord` (`kdf_id = 1`), `SessionBlob`, and `SealedSessionBlob` (`kdf_id = 0`) deterministic CBOR v1 wire encodings
-- **Provenance & Re-running:** Independently computed outside `pk-crypto` by [`generate_key_hierarchy_vectors.py`](generate_key_hierarchy_vectors.py) using `argon2-cffi` (wrapping the reference C `phc-winner-argon2` library) cross-checked byte-for-byte against OpenSSL (`cryptography.hazmat.primitives.kdf.argon2.Argon2id`), Python stdlib `hashlib`/`hmac`/`unicodedata`, independent HChaCha20 + `cryptography` `ChaCha20Poly1305` (self-tested against `draft-irtf-cfrg-xchacha-03` A.3.1), and a standalone RFC 8949 deterministic CBOR encoder.
+- **Provenance & Re-running:** Independently computed outside `oriel-crypto` by [`generate_key_hierarchy_vectors.py`](generate_key_hierarchy_vectors.py) using `argon2-cffi` (wrapping the reference C `phc-winner-argon2` library) cross-checked byte-for-byte against OpenSSL (`cryptography.hazmat.primitives.kdf.argon2.Argon2id`), Python stdlib `hashlib`/`hmac`/`unicodedata`, independent HChaCha20 + `cryptography` `ChaCha20Poly1305` (self-tested against `draft-irtf-cfrg-xchacha-03` A.3.1), and a standalone RFC 8949 deterministic CBOR encoder.
 - **How to regenerate:**
   ```bash
   uv run --no-project --with argon2-cffi --with cryptography \
@@ -70,7 +70,7 @@ Every published vector file is extracted directly from its authoritative source 
   - `pk` hybrid `OPAQUE + ML-KEM-768` v1 login context (`37 B`), `transcript_hash` (`SHA-512`), `HKDF-SHA-512` `prk`, `combined_session_key` (`32 B`), `client_confirm_key` (`64 B`), `server_confirm_key` (`64 B`), `client_confirm` (`64 B`), `server_confirm` (`64 B`)
   - Deterministic `fake_kdf_params` PRF examples for both `default` and `constrained` profiles
   - All 9 deterministic RFC 8949 CBOR v1 wire/record encodings (`OpaqueServerSetup`, `OpaqueServerRecord`, `HybridRegistrationStart`, `HybridRegistrationResponse`, `HybridRegistrationFinish`, `HybridLoginStart`, `HybridLoginResponse`, `HybridLoginFinish`, `HybridLoginConfirmed`)
-- **Provenance & Re-running:** Independently computed outside `pk-crypto` by [`generate_opaque_hybrid_vectors.py`](generate_opaque_hybrid_vectors.py) using only Python stdlib (`hashlib`, `hmac`, `struct`, `json`) and a standalone RFC 8949 deterministic CBOR encoder, seeded exclusively from published RFC 9807 Appendix C.1.2 OPAQUE outputs and NIST ACVP-Server `v1.1.0.44` `ML-KEM-768` `encapsulation` `tcId = 26`.
+- **Provenance & Re-running:** Independently computed outside `oriel-crypto` by [`generate_opaque_hybrid_vectors.py`](generate_opaque_hybrid_vectors.py) using only Python stdlib (`hashlib`, `hmac`, `struct`, `json`) and a standalone RFC 8949 deterministic CBOR encoder, seeded exclusively from published RFC 9807 Appendix C.1.2 OPAQUE outputs and NIST ACVP-Server `v1.1.0.44` `ML-KEM-768` `encapsulation` `tcId = 26`.
 - **How to regenerate:**
   ```bash
   uv run --no-project python3 test-vectors/generate_opaque_hybrid_vectors.py \
@@ -79,7 +79,7 @@ Every published vector file is extracted directly from its authoritative source 
 
 ### 9. `pk_opaque_end_to_end_v1_golden.json`
 
-One registration and one login with pk-crypto's own inputs: Argon2id with a
+One registration and one login with oriel-crypto's own inputs: Argon2id with a
 non-standard profile (33 MiB, t=5, p=2), the all-zero KSF salt, the account and
 server identities, and the login context. Client and server share this code, so
 a mistake in these inputs would still log in; only an independent

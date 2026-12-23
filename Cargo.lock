@@ -1188,6 +1188,118 @@ dependencies = [
 ]
 
 [[package]]
+name = "oriel-crypto"
+version = "0.5.0"
+dependencies = [
+ "argon2",
+ "blake2",
+ "chacha20poly1305",
+ "curve25519-dalek 5.1.0",
+ "ed25519-dalek",
+ "getrandom",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
+ "libc",
+ "minicbor",
+ "ml-dsa",
+ "ml-kem",
+ "opaque-ke",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sha2 0.11.3",
+ "sha3",
+ "subtle",
+ "thiserror",
+ "unicode-normalization",
+ "windows-sys",
+ "x-wing",
+ "zeroize",
+]
+
+[[package]]
+name = "oriel-domain"
+version = "0.5.0"
+dependencies = [
+ "aes",
+ "argon2",
+ "cbc",
+ "ed25519-dalek",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
+ "minicbor",
+ "oriel-crypto",
+ "p256",
+ "pbkdf2",
+ "psl",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+ "url",
+ "zeroize",
+]
+
+[[package]]
+name = "oriel-ipc-proto"
+version = "0.5.0"
+dependencies = [
+ "chacha20poly1305",
+ "hkdf 0.13.0",
+ "oriel-crypto",
+ "postcard",
+ "serde",
+ "sha2 0.11.3",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
+name = "oriel-store"
+version = "0.5.0"
+dependencies = [
+ "oriel-crypto",
+ "oriel-domain",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
+name = "oriel-uniffi"
+version = "0.5.0"
+dependencies = [
+ "oriel-crypto",
+ "oriel-domain",
+ "oriel-store",
+ "serde_json",
+ "thiserror",
+ "uniffi",
+]
+
+[[package]]
+name = "oriel-wasm"
+version = "0.5.0"
+dependencies = [
+ "js-sys",
+ "oriel-crypto",
+ "oriel-domain",
+ "oriel-ipc-proto",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "zeroize",
+]
+
+[[package]]
 name = "p256"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1240,118 +1352,6 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
-
-[[package]]
-name = "pk-crypto"
-version = "0.4.0"
-dependencies = [
- "argon2",
- "blake2",
- "chacha20poly1305",
- "curve25519-dalek 5.1.0",
- "ed25519-dalek",
- "getrandom",
- "hkdf 0.13.0",
- "hmac 0.13.0",
- "libc",
- "minicbor",
- "ml-dsa",
- "ml-kem",
- "opaque-ke",
- "proptest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sha2 0.11.3",
- "sha3",
- "subtle",
- "thiserror",
- "unicode-normalization",
- "windows-sys",
- "x-wing",
- "zeroize",
-]
-
-[[package]]
-name = "pk-domain"
-version = "0.4.0"
-dependencies = [
- "aes",
- "argon2",
- "cbc",
- "ed25519-dalek",
- "hkdf 0.13.0",
- "hmac 0.13.0",
- "minicbor",
- "p256",
- "pbkdf2",
- "pk-crypto",
- "psl",
- "regex",
- "serde",
- "serde_json",
- "sha1",
- "sha2 0.11.3",
- "subtle",
- "thiserror",
- "url",
- "zeroize",
-]
-
-[[package]]
-name = "pk-ipc-proto"
-version = "0.4.0"
-dependencies = [
- "chacha20poly1305",
- "hkdf 0.13.0",
- "pk-crypto",
- "postcard",
- "serde",
- "sha2 0.11.3",
- "thiserror",
- "zeroize",
-]
-
-[[package]]
-name = "pk-store"
-version = "0.4.0"
-dependencies = [
- "pk-crypto",
- "pk-domain",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "thiserror",
- "zeroize",
-]
-
-[[package]]
-name = "pk-uniffi"
-version = "0.4.0"
-dependencies = [
- "pk-crypto",
- "pk-domain",
- "pk-store",
- "serde_json",
- "thiserror",
- "uniffi",
-]
-
-[[package]]
-name = "pk-wasm"
-version = "0.4.0"
-dependencies = [
- "js-sys",
- "pk-crypto",
- "pk-domain",
- "pk-ipc-proto",
- "serde",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "zeroize",
-]
 
 [[package]]
 name = "pkcs8"

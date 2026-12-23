@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createPublicKey, verify } from "node:crypto";
 import { test } from "node:test";
-import * as core from "@pk/core-wasm";
+import * as core from "@oriel/core-wasm";
 import { startPeer, vectors } from "./support.mjs";
 
 const PASSWORD = "correct horse battery staple";

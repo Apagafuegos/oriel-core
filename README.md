@@ -1,19 +1,19 @@
 <img src="assets/icon.svg" width="64" height="64" alt="PK logo">
 
-# pk-core
+# oriel-core
 
-Shared Rust cryptographic, vault domain, encrypted local store, IPC protocol, and cross-platform FFI/WASM foundation for Password Keeper (`pk`).
+Shared Rust cryptographic, vault domain, encrypted local store, IPC protocol, and cross-platform FFI/WASM foundation for Oriel (`pk`).
 
 ## Workspace Crates
 
-- `crates/pk-crypto` — Post-quantum hybrid zero-knowledge cryptography (`X-Wing`, `Ed25519 + ML-DSA-65`, hybrid `OPAQUE + ML-KEM-768` registration/login), secret key wrappers, OS key arena (`mlock` / `VirtualLock`), `MasterPassword` normalization, Argon2id `KdfParams`, dual `UserKey` wraps, session custody blobs, and `CipherEnvelope` AEAD.
-- `crates/pk-domain` — Bitwarden-parity vault models, URI/PSL matching, TOTP/generator/strength, WebAuthn authenticator, Bitwarden importer, and agent capability primitives.
-- `crates/pk-store` — Native-only SQLCipher encrypted local store, HMAC domain index, delta sync state machine, and tamper-evident audit log.
-- `crates/pk-ipc-proto` — Versioned `postcard` IPC envelopes and Noise-XX hybrid (`X25519 + ML-KEM-768`) authenticated channel.
-- `crates/pk-wasm` — Opaque-handle WebAssembly binding (`@pk/core-wasm`, excludes `pk-store`).
-- `crates/pk-uniffi` — UniFFI Kotlin (Android AAR) and Swift (`PkCore.xcframework`) bindings.
+- `crates/oriel-crypto` — Post-quantum hybrid zero-knowledge cryptography (`X-Wing`, `Ed25519 + ML-DSA-65`, hybrid `OPAQUE + ML-KEM-768` registration/login), secret key wrappers, OS key arena (`mlock` / `VirtualLock`), `MasterPassword` normalization, Argon2id `KdfParams`, dual `UserKey` wraps, session custody blobs, and `CipherEnvelope` AEAD.
+- `crates/oriel-domain` — Bitwarden-parity vault models, URI/PSL matching, TOTP/generator/strength, WebAuthn authenticator, Bitwarden importer, and agent capability primitives.
+- `crates/oriel-store` — Native-only SQLCipher encrypted local store, HMAC domain index, delta sync state machine, and tamper-evident audit log.
+- `crates/oriel-ipc-proto` — Versioned `postcard` IPC envelopes and Noise-XX hybrid (`X25519 + ML-KEM-768`) authenticated channel.
+- `crates/oriel-wasm` — Opaque-handle WebAssembly binding (`@oriel/core-wasm`, excludes `oriel-store`).
+- `crates/oriel-uniffi` — UniFFI Kotlin (Android AAR) and Swift (`OrielCore.xcframework`) bindings.
 
-## Hybrid `OPAQUE + ML-KEM-768` Wire Formats (`pk-crypto::opaque`, v1)
+## Hybrid `OPAQUE + ML-KEM-768` Wire Formats (`oriel-crypto::opaque`, v1)
 
 All registration/login messages and stored server records use strict deterministic RFC 8949 CBOR arrays starting with `version: u8 = 1` (no trailing bytes, minimal heads, exact byte-string lengths):
 
@@ -31,9 +31,9 @@ All registration/login messages and stored server records use strict determinist
 
 `ServerLoginStarted` is intentionally in-memory only (non-`Clone`, non-serializable, `ZeroizeOnDrop`). Neither side can access `HybridSessionKey` (nor the client `OpaqueExportKey` during login) until the peer's confirmation MAC verifies in constant time.
 
-## npm package `@pk/core-wasm`
+## npm package `@oriel/core-wasm`
 
-Built from `crates/pk-wasm` in [`bindings/wasm`](bindings/wasm). Releases contain it as `pk-core-wasm-<version>.tgz` with a `SHA256SUMS` file.
+Built from `crates/oriel-wasm` in [`bindings/wasm`](bindings/wasm). Releases contain it as `oriel-core-wasm-<version>.tgz` with a `SHA256SUMS` file.
 
 ```bash
 cd bindings/wasm
@@ -49,7 +49,7 @@ npm test        # the built file against native code: login, desktop bridge, age
 
 To release, set the version in `Cargo.toml` and `bindings/wasm/package.json`, merge, and push the tag `v<version>` of a commit on `main`.
 
-After an update of the `psl` crate, run `scripts/update-suffixes.sh`; the tests of `pk-domain` fail until then.
+After an update of the `psl` crate, run `scripts/update-suffixes.sh`; the tests of `oriel-domain` fail until then.
 
 ## Toolchain & Verification
 
@@ -60,7 +60,7 @@ cargo fmt --all --check
 cargo check --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo check -p pk-crypto -p pk-domain -p pk-ipc-proto -p pk-wasm --target wasm32-unknown-unknown
+cargo check -p oriel-crypto -p oriel-domain -p oriel-ipc-proto -p oriel-wasm --target wasm32-unknown-unknown
 cargo deny check
 cargo audit
 ```
