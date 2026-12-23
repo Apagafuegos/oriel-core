@@ -44,6 +44,7 @@ npm test        # the built file against native code: login, desktop bridge, age
 
 - Keys stay inside the module. The page holds numeric handles, and `lock`, `opaque_cancel` and `bridge_close` wipe what is behind them. The exceptions are `bridge_identity_export` and `export_session_blob`, whose results have to be wrapped before they are stored.
 - `decrypt_item` returns passkeys with an empty `private_key`. Save the edited item with `update_item`, which puts the keys back; `encrypt_item` refuses such an item.
+- To change the password, run `opaque_register_start` with the new one and then `opaque_password_change_finish` with the open session. The vault key stays the same, so no item has to be encrypted again.
 - Functions that derive a key from the password take a noticeable time. They return promises but still block their thread, so run them in a worker or an offscreen document.
 
 To release, set the version in `Cargo.toml` and `bindings/wasm/package.json`, merge, and push the tag `v<version>` of a commit on `main`.
