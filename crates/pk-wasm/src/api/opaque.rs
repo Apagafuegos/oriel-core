@@ -123,6 +123,43 @@ pub fn opaque_register_finish(state: u32, response: &[u8]) -> Result<Registered,
     })
 }
 
+/// What an account sends to the server to get another password.
+pub struct PasswordChange {
+    pub message: Vec<u8>,
+    pub account_wrap: Vec<u8>,
+}
+
+/// Finishes [`opaque_register_start`] for an account that exists: the open
+/// session keeps its vault key, which only gets another wrap. So everything
+/// that is encrypted stays as it is.
+pub fn opaque_password_change_finish(
+    state: u32,
+    response: &[u8],
+    session: u32,
+) -> Result<PasswordChange, String> {
+    let failed = || "password change failed".to_owned();
+    let Registration {
+        state,
+        password,
+        account_id,
+    } = REGISTRATIONS
+        .with(|states| states.take(state))
+        .ok_or_else(|| USED.to_owned())?;
+    let response =
+        HybridRegistrationResponse::from_bytes(response).map_err(|_| MALFORMED.to_owned())?;
+    let (message, export_key) = state
+        .finish(&password, &response)
+        .map_err(|_| failed())?
+        .into_parts();
+    let account_wrap = with_session(session, |it| {
+        AccountWrap::seal(&export_key, &account_id, &it.user_key).map_err(|_| failed())
+    })?;
+    Ok(PasswordChange {
+        message: message.to_bytes().expose().to_vec(),
+        account_wrap: account_wrap.to_bytes(),
+    })
+}
+
 /// Returns `(state, message for the server)`.
 pub fn opaque_login_start(
     account_id: &str,

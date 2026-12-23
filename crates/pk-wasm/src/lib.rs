@@ -70,6 +70,15 @@ pub struct Registration {
     pub wrapped_keypair: Vec<u8>,
 }
 
+/// What an account sends to the server to get another password.
+#[wasm_bindgen(getter_with_clone)]
+pub struct PasswordChange {
+    #[wasm_bindgen(readonly)]
+    pub message: Vec<u8>,
+    #[wasm_bindgen(readonly)]
+    pub account_wrap: Vec<u8>,
+}
+
 /// An encrypted item with its new passkey. Store it before the page gets
 /// `response_json`.
 #[wasm_bindgen(getter_with_clone)]
@@ -194,6 +203,23 @@ pub async fn opaque_register_finish(
         public_ed25519,
         public_mldsa65,
         wrapped_keypair,
+    })
+}
+
+/// Finishes [`opaque_register_start`] for an existing account and its new
+/// password. The vault key of `session` stays the same.
+#[wasm_bindgen]
+pub async fn opaque_password_change_finish(
+    state: u32,
+    response: Vec<u8>,
+    session: u32,
+) -> Result<PasswordChange, JsError> {
+    let change = js(api::opaque_password_change_finish(
+        state, &response, session,
+    ))?;
+    Ok(PasswordChange {
+        message: change.message,
+        account_wrap: change.account_wrap,
     })
 }
 

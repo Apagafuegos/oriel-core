@@ -1243,7 +1243,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pk-crypto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "argon2",
  "blake2",
@@ -1274,7 +1274,7 @@ dependencies = [
 
 [[package]]
 name = "pk-domain"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes",
  "argon2",
@@ -1300,7 +1300,7 @@ dependencies = [
 
 [[package]]
 name = "pk-ipc-proto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chacha20poly1305",
  "hkdf 0.13.0",
@@ -1314,7 +1314,7 @@ dependencies = [
 
 [[package]]
 name = "pk-store"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "pk-crypto",
  "pk-domain",
@@ -1328,7 +1328,7 @@ dependencies = [
 
 [[package]]
 name = "pk-uniffi"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "pk-crypto",
  "pk-domain",
@@ -1340,7 +1340,7 @@ dependencies = [
 
 [[package]]
 name = "pk-wasm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "js-sys",
  "pk-crypto",

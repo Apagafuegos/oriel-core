@@ -96,6 +96,51 @@ fn an_account_can_be_created_and_opened_on_another_device() {
 }
 
 #[test]
+fn another_password_opens_the_same_vault() {
+    const NEW: &str = "seven quiet otters";
+    let setup = OpaqueServerSetup::generate().unwrap();
+    let (_, registered) = register(&setup);
+    let session = registered.session;
+    let ciphertext = encrypt(session, "a", &login());
+
+    let start = |session| {
+        let (state, message) = api::opaque_register_start("jane", NEW, &kdf()).unwrap();
+        let start = HybridRegistrationStart::from_bytes(&message).unwrap();
+        let response = setup.register_start(&start).unwrap().to_bytes();
+        (
+            api::opaque_password_change_finish(state, &response, session),
+            api::opaque_password_change_finish(state, &response, session),
+        )
+    };
+    let (change, again) = start(session);
+    let change = change.unwrap();
+    assert!(again.is_err());
+    let finish = HybridRegistrationFinish::from_bytes(&change.message).unwrap();
+    let account = OpaqueServerRecord::finish_registration(&finish).unwrap();
+    api::lock(session);
+    assert!(start(session).0.is_err());
+
+    // The old password no longer signs in.
+    let (state, message) = api::opaque_login_start("jane", PASSWORD, &kdf()).unwrap();
+    let (_, response) = answer(&setup, Some(&account), &message);
+    assert!(api::opaque_login_finish(state, &response).is_err());
+
+    let sign_in = || {
+        let (state, message) = api::opaque_login_start("jane", NEW, &kdf()).unwrap();
+        let (pending, response) = answer(&setup, Some(&account), &message);
+        let (state, message) = api::opaque_login_finish(state, &response).unwrap();
+        let finish = HybridLoginFinish::from_bytes(&message).unwrap();
+        let (_, confirmation) = pending.finish(&finish).unwrap();
+        api::opaque_login_confirm(state, &confirmation.to_bytes()).unwrap()
+    };
+    // Nor does the new one open the old wrap.
+    assert!(api::unlock_with_account_wrap(sign_in(), &registered.account_wrap).is_err());
+    let session = api::unlock_with_account_wrap(sign_in(), &change.account_wrap).unwrap();
+    let read = api::decrypt_item_field(session, &ciphertext, "jane", "a", "item", "password");
+    assert_eq!(read.unwrap(), "s3cret");
+}
+
+#[test]
 fn a_wrong_password_and_an_unknown_account_look_the_same() {
     let setup = OpaqueServerSetup::generate().unwrap();
     let (account, _) = register(&setup);
