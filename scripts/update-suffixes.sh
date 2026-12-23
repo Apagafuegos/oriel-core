@@ -8,4 +8,4 @@ cd "$(dirname "$0")/.."
 manifest=$(cargo metadata --locked --format-version 1 |
   node -p 'JSON.parse(require("fs").readFileSync(0)).packages.find((p) => p.name === "psl").manifest_path')
 tr -d '\r' <"$(dirname "$manifest")/data/rules.txt" | sed '/^$/d' | LC_ALL=C sort -u \
-  >crates/pk-domain/src/uri/suffixes.txt
+  >crates/oriel-domain/src/uri/suffixes.txt

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Independent golden test vector generator for pk-crypto key hierarchy (v1).
+"""Independent golden test vector generator for oriel-crypto key hierarchy (v1).
 
-Computes all vectors strictly outside pk-crypto using:
+Computes all vectors strictly outside oriel-crypto using:
 - argon2-cffi (reference C phc-winner-argon2) cross-checked against OpenSSL 3.5
   via cryptography.hazmat.primitives.kdf.argon2.Argon2id
 - Python stdlib hashlib (SHA-512), hmac, struct, unicodedata
@@ -9,7 +9,7 @@ Computes all vectors strictly outside pk-crypto using:
   IETF draft-irtf-cfrg-xchacha-03 Appendix A.3.1)
 - Independent RFC 8949 Core Deterministic CBOR encoder
 
-Re-run from the pk-core repository root using a virtual environment outside
+Re-run from the oriel-core repository root using a virtual environment outside
 the repository (or with uv):
 
     uv run --with argon2-cffi --with cryptography \\

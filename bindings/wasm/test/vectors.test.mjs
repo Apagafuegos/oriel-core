@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as core from "@pk/core-wasm";
+import * as core from "@oriel/core-wasm";
 import { vectors } from "./support.mjs";
 
 test("registrable domains", () => {

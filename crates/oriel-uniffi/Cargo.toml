@@ -1,0 +1,20 @@
+[package]
+name = "oriel-uniffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+oriel-crypto.workspace = true
+oriel-domain.workspace = true
+oriel-store.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uniffi.workspace = true
+
+[lints]
+workspace = true

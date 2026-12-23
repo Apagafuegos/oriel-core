@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Canonical cross-platform test vectors for pk-core. The same file is consumed byte-for-byte by the native pk-domain/pk-crypto suites, pk-wasm (JS/WASM) and pk-uniffi (Kotlin/Swift) parity integration tests.",
+  "description": "Canonical cross-platform test vectors for oriel-core. The same file is consumed byte-for-byte by the native oriel-domain/oriel-crypto suites, oriel-wasm (JS/WASM) and oriel-uniffi (Kotlin/Swift) parity integration tests.",
   "registrable_domain": [
     { "host": "auth.example.com", "expected": "example.com" },
     { "host": "alice.github.io", "expected": "alice.github.io" },

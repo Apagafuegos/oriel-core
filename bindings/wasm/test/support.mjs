@@ -1,11 +1,11 @@
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { initSync } from "@pk/core-wasm";
+import { initSync } from "@oriel/core-wasm";
 
 const ROOT = new URL("../../../", import.meta.url).pathname;
 
-initSync({ module: readFileSync(new URL("../dist/pk_wasm_bg.wasm", import.meta.url)) });
+initSync({ module: readFileSync(new URL("../dist/oriel_wasm_bg.wasm", import.meta.url)) });
 
 export const vectors = JSON.parse(
   readFileSync(`${ROOT}test-vectors/canonical_v1.json`, "utf8"),
@@ -16,7 +16,7 @@ export const vectors = JSON.parse(
  * command and resolves with the byte arrays of the answer.
  */
 export function startPeer(test) {
-  execFileSync("cargo", ["build", "--quiet", "--locked", "-p", "pk-wasm", "--example", "peer"], {
+  execFileSync("cargo", ["build", "--quiet", "--locked", "-p", "oriel-wasm", "--example", "peer"], {
     cwd: ROOT,
     stdio: "inherit",
   });

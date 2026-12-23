@@ -1,4 +1,4 @@
-# cargo-deny configuration for pk-core
+# cargo-deny configuration for oriel-core
 # https://embarkstudios.github.io/cargo-deny/
 
 [graph]
@@ -33,7 +33,7 @@ allow = [
     # (SQLite Blessing + LibTomCrypt WTFPL).
     "blessing",
     "WTFPL",
-    # Used by Mozilla `uniffi` proc-macro FFI scaffolding in `pk-uniffi`.
+    # Used by Mozilla `uniffi` proc-macro FFI scaffolding in `oriel-uniffi`.
     "MPL-2.0",
 ]
 confidence-threshold = 0.8

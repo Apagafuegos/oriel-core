@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Independent golden test vector generator for pk-crypto hybrid OPAQUE + ML-KEM-768 (v1).
+"""Independent golden test vector generator for oriel-crypto hybrid OPAQUE + ML-KEM-768 (v1).
 
-Computes all hybrid-layer values strictly outside pk-crypto using Python stdlib
+Computes all hybrid-layer values strictly outside oriel-crypto using Python stdlib
 (`hashlib`, `hmac`, `struct`, `json`) and a standalone RFC 8949 Core
 Deterministic CBOR encoder, seeded exclusively from published authoritative
 vectors:
@@ -11,7 +11,7 @@ vectors:
   v1.1.0.44 `ML-KEM-encapDecap-FIPS203` `tcId = 26`
   (in `test-vectors/acvp_ml_kem_768.json`)
 
-Re-run from the pk-core repository root with no project/venv dependency:
+Re-run from the oriel-core repository root with no project/venv dependency:
 
     uv run --no-project python3 test-vectors/generate_opaque_hybrid_vectors.py \\
         --output test-vectors/pk_opaque_hybrid_v1_golden.json
