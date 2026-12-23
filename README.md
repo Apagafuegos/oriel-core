@@ -63,3 +63,7 @@ cargo check -p pk-crypto -p pk-domain -p pk-ipc-proto -p pk-wasm --target wasm32
 cargo deny check
 cargo audit
 ```
+
+## License
+
+[MIT](LICENSE). Parts by others keep their own licenses.
