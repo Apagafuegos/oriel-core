@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99.1"
 publish = false
@@ -34,10 +34,10 @@ ml-kem = { version = "0.3.8", default-features = false, features = ["alloc", "ha
 opaque-ke = { version = "=4.0.1", default-features = false, features = ["ristretto255"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 pbkdf2 = { version = "0.13.0", default-features = false, features = ["hmac"] }
-pk-crypto = { path = "crates/pk-crypto", version = "0.1.1" }
-pk-domain = { path = "crates/pk-domain", version = "0.1.1" }
-pk-ipc-proto = { path = "crates/pk-ipc-proto", version = "0.1.1" }
-pk-store = { path = "crates/pk-store", version = "0.1.1" }
+pk-crypto = { path = "crates/pk-crypto", version = "0.2.0" }
+pk-domain = { path = "crates/pk-domain", version = "0.2.0" }
+pk-ipc-proto = { path = "crates/pk-ipc-proto", version = "0.2.0" }
+pk-store = { path = "crates/pk-store", version = "0.2.0" }
 postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 psl = "2.1.282"

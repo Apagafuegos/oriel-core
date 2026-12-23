@@ -4,9 +4,9 @@
 
 use pk_crypto::{
     HybridLoginFinish, HybridLoginStart, HybridRegistrationFinish, HybridRegistrationStart,
-    KdfParams, OpaqueServerRecord, OpaqueServerSetup, ServerLoginStarted, UserKey,
+    KdfParams, OpaqueServerRecord, OpaqueServerSetup, ServerLoginStarted, SessionMetadata, UserKey,
 };
-use pk_ipc_proto::{BridgeIdentity, responder_finish, responder_step};
+use pk_ipc_proto::{BridgeIdentity, responder_finish, responder_step, seal_unlock_session};
 use pk_wasm::api::{self, PasskeyHome, RecordRef};
 use serde_json::{Value, json};
 
@@ -266,7 +266,7 @@ fn the_bridge_recognizes_a_paired_desktop_after_a_restart() {
     let desktop = BridgeIdentity::generate().unwrap();
     let identity = api::bridge_identity_create().unwrap();
     let connect = |identity: u32, pinned: Option<&[u8]>, desktop: &BridgeIdentity| {
-        let (state, message) = api::bridge_handshake_start().unwrap();
+        let (state, message) = api::bridge_handshake_start(identity).unwrap();
         let (pending, reply) = responder_step(desktop, &message).unwrap();
         api::bridge_handshake_finish(state, identity, &reply, pinned)
             .map(|(transport, message)| (transport, message, pending))
@@ -302,6 +302,44 @@ fn the_bridge_recognizes_a_paired_desktop_after_a_restart() {
     let stranger = BridgeIdentity::generate().unwrap();
     let error = connect(identity, Some(&pinned), &stranger).err().unwrap();
     assert_eq!(error, "untrusted peer");
+}
+
+#[test]
+fn the_desktop_unlocks_only_the_request_it_answers() {
+    let user_key = UserKey::from_bytes([7; 32]);
+    let metadata = SessionMetadata {
+        account_id: "jane".into(),
+        created_at_unix: 100,
+        expires_at_unix: 200,
+        auth_epoch: 1,
+    };
+    let seal = |response_key: &[u8]| seal_unlock_session(response_key, &user_key, &metadata);
+
+    let (key, response_key) = api::bridge_unlock_start().unwrap();
+    let sealed = seal(&response_key).unwrap();
+    let unlocked = api::bridge_unlock_finish(key, "jane", &sealed, 150).unwrap();
+    let own = api::insert_user_key(UserKey::from_bytes([7; 32])).unwrap();
+    assert_eq!(
+        api::domain_index(unlocked, "example.com").unwrap(),
+        api::domain_index(own, "example.com").unwrap()
+    );
+    assert_eq!(
+        api::bridge_unlock_finish(key, "jane", &sealed, 150).unwrap_err(),
+        "invalid unlock key"
+    );
+
+    let (later, _) = api::bridge_unlock_start().unwrap();
+    assert!(api::bridge_unlock_finish(later, "jane", &sealed, 150).is_err());
+    let (other, response_key) = api::bridge_unlock_start().unwrap();
+    let sealed = seal(&response_key).unwrap();
+    assert!(api::bridge_unlock_finish(other, "john", &sealed, 150).is_err());
+    // The failure has used the key up.
+    assert_eq!(
+        api::bridge_unlock_finish(other, "jane", &sealed, 150).unwrap_err(),
+        "invalid unlock key"
+    );
+    let (dropped, _) = api::bridge_unlock_start().unwrap();
+    assert!(api::bridge_close(dropped) && !api::bridge_close(dropped));
 }
 
 #[test]

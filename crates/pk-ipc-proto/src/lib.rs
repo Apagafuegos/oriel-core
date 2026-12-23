@@ -4,6 +4,7 @@
 
 pub mod envelope;
 pub mod noise;
+pub mod unlock;
 
 use thiserror::Error;
 
@@ -13,8 +14,9 @@ pub use envelope::{
 };
 pub use noise::{
     BridgeIdentity, InitiatorState, NoiseTransport, PeerIdentityPublic, ResponderState,
-    initiator_finish, initiator_start, pairing_fingerprint, responder_finish, responder_step,
+    initiator_finish, initiator_start, responder_finish, responder_step,
 };
+pub use unlock::{UnlockKey, seal_unlock_session};
 
 /// Errors returned by `pk-ipc-proto` operations.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -61,6 +63,7 @@ mod tests {
             IpcMessage::UnlockRequest {
                 request_id: "req-1".into(),
                 reason: "autofill".into(),
+                response_key: vec![7, 8, 9],
             },
             IpcMessage::LockBroadcast {
                 reason: "idle".into(),
@@ -109,12 +112,28 @@ mod tests {
     }
 
     #[test]
+    fn nothing_may_follow_an_envelope() {
+        let envelope = IpcEnvelope::v1(IpcMessage::VaultChanged { revision_id: 7 });
+        let mut bytes = encode_envelope(&envelope).unwrap();
+        bytes.push(0);
+        assert_eq!(decode_envelope(&bytes).unwrap_err(), IpcError::Codec);
+    }
+
+    #[test]
     fn wire_positions_of_messages_never_change() {
         let message = |message| encode_envelope(&IpcEnvelope::v1(message)).unwrap();
         // Version, position of the variant, content.
         assert_eq!(
             message(IpcMessage::LockBroadcast { reason: "a".into() }),
             [1, 3, 1, b'a']
+        );
+        assert_eq!(
+            message(IpcMessage::UnlockRequest {
+                request_id: "a".into(),
+                reason: "b".into(),
+                response_key: vec![9],
+            }),
+            [1, 1, 1, b'a', 1, b'b', 1, 9]
         );
         assert_eq!(
             message(IpcMessage::VaultChanged { revision_id: 7 }),
@@ -152,7 +171,7 @@ mod tests {
         let initiator = BridgeIdentity::generate().unwrap();
         let responder = BridgeIdentity::generate().unwrap();
 
-        let (i_state, m1) = initiator_start().unwrap();
+        let (i_state, m1) = initiator_start(&initiator).unwrap();
         let (r_state, m2) = responder_step(&responder, &m1).unwrap();
         let (mut i_tx, m3) =
             initiator_finish(i_state, &initiator, &m2, Some(&responder.public())).unwrap();
@@ -166,6 +185,7 @@ mod tests {
         let env = IpcEnvelope::v1(IpcMessage::UnlockRequest {
             request_id: "r1".into(),
             reason: "biometric".into(),
+            response_key: vec![1],
         });
         let plain = encode_envelope(&env).unwrap();
         let ct = i_tx.seal(&plain).unwrap();
@@ -184,7 +204,7 @@ mod tests {
         let stranger = BridgeIdentity::generate().unwrap();
         let responder = BridgeIdentity::generate().unwrap();
 
-        let (i_state, m1) = initiator_start().unwrap();
+        let (i_state, m1) = initiator_start(&stranger).unwrap();
         let (r_state, m2) = responder_step(&responder, &m1).unwrap();
         let (_, m3) = initiator_finish(i_state, &stranger, &m2, None).unwrap();
 

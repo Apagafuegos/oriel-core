@@ -539,7 +539,7 @@ pub fn wasm_verify_agent_grant(
     serde_json::to_string(verified).map_err(|_| js_err("serialization failed"))
 }
 
-// Desktop bridge (CR-3)
+// Desktop bridge (CR-3, CR-8, CR-9)
 
 #[wasm_bindgen]
 pub fn bridge_identity_create() -> Result<u32, JsError> {
@@ -562,9 +562,10 @@ pub fn bridge_identity_public(identity: u32) -> Result<Vec<u8>, JsError> {
     js(api::bridge_identity_public(identity))
 }
 
+/// Finish it with the same identity.
 #[wasm_bindgen]
-pub fn bridge_handshake_start() -> Result<Step, JsError> {
-    step(api::bridge_handshake_start())
+pub fn bridge_handshake_start(identity: u32) -> Result<Step, JsError> {
+    step(api::bridge_handshake_start(identity))
 }
 
 /// Leave out `pinned_peer` only while pairing.
@@ -604,7 +605,25 @@ pub fn bridge_peer_identity(transport: u32) -> Result<Vec<u8>, JsError> {
     js(api::bridge_peer_identity(transport))
 }
 
-/// Drops an identity, handshake or transport.
+/// The key for one `unlock/request`: `message` is its `response_key`.
+#[wasm_bindgen]
+pub fn bridge_unlock_start() -> Result<Step, JsError> {
+    step(api::bridge_unlock_start())
+}
+
+/// Opens `sealed_session_blob` of the answer and returns a session. The key
+/// works once, also if this fails.
+#[wasm_bindgen]
+pub fn bridge_unlock_finish(
+    key: u32,
+    account_id: &str,
+    sealed: &[u8],
+    now_unix: u64,
+) -> Result<u32, JsError> {
+    js(api::bridge_unlock_finish(key, account_id, sealed, now_unix))
+}
+
+/// Drops an identity, handshake, transport or unlock key.
 #[wasm_bindgen]
 pub fn bridge_close(handle: u32) -> bool {
     api::bridge_close(handle)

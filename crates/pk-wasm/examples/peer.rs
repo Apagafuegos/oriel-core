@@ -8,11 +8,13 @@ use std::io::{BufRead, Write};
 
 use pk_crypto::{
     HybridLoginFinish, HybridLoginStart, HybridRegistrationFinish, HybridRegistrationStart,
-    HybridSigningKey, OpaqueServerRecord, OpaqueServerSetup, ServerLoginStarted,
+    HybridSigningKey, OpaqueServerRecord, OpaqueServerSetup, ServerLoginStarted, SessionMetadata,
+    UserKey,
 };
 use pk_domain::agent::{AgentGrant, AgentOp, SignedAgentGrant};
 use pk_ipc_proto::{
     BridgeIdentity, NoiseTransport, ResponderState, responder_finish, responder_step,
+    seal_unlock_session,
 };
 
 fn hex(bytes: &[u8]) -> String {
@@ -75,6 +77,17 @@ fn main() {
                 let it = transport.as_mut().unwrap();
                 let text = it.open(&input[0]).unwrap();
                 vec![it.seal(&text).unwrap()]
+            }
+            // Response key, account and user key of the session.
+            "unlock" => {
+                let user_key = UserKey::from_bytes(input[2].clone().try_into().unwrap());
+                let metadata = SessionMetadata {
+                    account_id: String::from_utf8(input[1].clone()).unwrap(),
+                    created_at_unix: 100,
+                    expires_at_unix: 200,
+                    auth_epoch: 1,
+                };
+                vec![seal_unlock_session(&input[0], &user_key, &metadata).unwrap()]
             }
             "grant" => {
                 let key = HybridSigningKey::generate().unwrap();

@@ -1,16 +1,18 @@
-//! The extension's end of the channel to the desktop app (CR-3).
+//! The extension's end of the channel to the desktop app (CR-3, CR-8, CR-9).
 
 use pk_ipc_proto::{
     BridgeIdentity, InitiatorState, IpcEnvelope, IpcError, IpcMessage, NoiseTransport,
-    PeerIdentityPublic, decode_envelope, encode_envelope, initiator_finish, initiator_start,
+    PeerIdentityPublic, UnlockKey, decode_envelope, encode_envelope, initiator_finish,
+    initiator_start,
 };
 
-use super::handles::Handles;
+use super::{handles::Handles, insert_user_key};
 
 thread_local! {
     static IDENTITIES: Handles<BridgeIdentity> = Handles::new();
     static HANDSHAKES: Handles<InitiatorState> = Handles::new();
     static TRANSPORTS: Handles<NoiseTransport> = Handles::new();
+    static UNLOCK_KEYS: Handles<UnlockKey> = Handles::new();
 }
 
 fn with_identity<R>(handle: u32, run: impl FnOnce(&BridgeIdentity) -> R) -> Result<R, String> {
@@ -56,9 +58,11 @@ pub fn bridge_identity_public(handle: u32) -> Result<Vec<u8>, String> {
         .map_err(|_| "serialization failed".to_owned())
 }
 
-/// Start a handshake, returning `(state, message 1)`.
-pub fn bridge_handshake_start() -> Result<(u32, Vec<u8>), String> {
-    let (state, message) = initiator_start().map_err(|_| "handshake start failed".to_owned())?;
+/// Start a handshake, returning `(state, message 1)`. Finish it with the same
+/// identity.
+pub fn bridge_handshake_start(identity: u32) -> Result<(u32, Vec<u8>), String> {
+    let (state, message) = with_identity(identity, initiator_start)?
+        .map_err(|_| "handshake start failed".to_owned())?;
     Ok((HANDSHAKES.with(|states| states.insert(state)), message))
 }
 
@@ -115,11 +119,36 @@ pub fn bridge_peer_identity(transport: u32) -> Result<Vec<u8>, String> {
     })
 }
 
-/// Drop an identity, handshake or transport. Returns whether there was one.
+/// Create the key of one `unlock/request`, returning `(key, response_key)`.
+pub fn bridge_unlock_start() -> Result<(u32, Vec<u8>), String> {
+    let key = UnlockKey::generate().map_err(|_| "key generation failed".to_owned())?;
+    let public = key.public_key();
+    Ok((UNLOCK_KEYS.with(|keys| keys.insert(key)), public))
+}
+
+/// Open `sealed_session_blob` of the `unlock/response`, returning a session
+/// handle. The key works once, also if this fails.
+pub fn bridge_unlock_finish(
+    key: u32,
+    account_id: &str,
+    sealed: &[u8],
+    now_unix: u64,
+) -> Result<u32, String> {
+    let key = UNLOCK_KEYS
+        .with(|keys| keys.take(key))
+        .ok_or_else(|| "invalid unlock key".to_owned())?;
+    let (user_key, _) = key
+        .open(sealed, account_id, now_unix)
+        .map_err(|_| "session blob invalid or expired".to_owned())?;
+    insert_user_key(user_key)
+}
+
+/// Drop an identity, handshake, transport or unlock key. Returns whether there was one.
 pub fn bridge_close(handle: u32) -> bool {
     IDENTITIES.with(|it| it.take(handle)).is_some()
         || HANDSHAKES.with(|it| it.take(handle)).is_some()
         || TRANSPORTS.with(|it| it.take(handle)).is_some()
+        || UNLOCK_KEYS.with(|it| it.take(handle)).is_some()
 }
 
 /// Encode a message such as `{"lock/broadcast":{"reason":"idle"}}`.
