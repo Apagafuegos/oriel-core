@@ -1188,6 +1188,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "oriel-client"
+version = "0.5.0"
+dependencies = [
+ "base64ct",
+ "getrandom",
+ "oriel-crypto",
+ "oriel-domain",
+ "oriel-store",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "oriel-crypto"
 version = "0.5.0"
 dependencies = [
@@ -1289,6 +1305,7 @@ name = "oriel-wasm"
 version = "0.5.0"
 dependencies = [
  "js-sys",
+ "oriel-client",
  "oriel-crypto",
  "oriel-domain",
  "oriel-ipc-proto",

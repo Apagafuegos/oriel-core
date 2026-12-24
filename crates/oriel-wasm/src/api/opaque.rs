@@ -1,14 +1,15 @@
 //! Registration and login with the server. Every state is used once, also when
 //! the step fails.
 
+use oriel_client::Session;
 use oriel_crypto::{
-    AccountWrap, ClientLoginAwaitingConfirm, ClientLoginStarted, ClientRegistrationStarted,
+    ClientLoginAwaitingConfirm, ClientLoginStarted, ClientRegistrationStarted,
     ED25519_PUBLIC_KEY_LEN, HybridLoginConfirmed, HybridLoginResponse, HybridRegistrationResponse,
     MasterPassword, OpaqueExportKey, UserHybridKeypair, UserKey,
 };
 
 use super::handles::Handles;
-use super::{insert_user_key, kdf_params, lock, master_password, with_session};
+use super::{insert, insert_user_key, kdf_params, lock, master_password, with_session};
 
 struct Registration {
     state: ClientRegistrationStarted,
@@ -95,16 +96,15 @@ pub fn opaque_register_finish(state: u32, response: &[u8]) -> Result<Registered,
         .into_parts();
 
     let user_key = UserKey::random().map_err(|_| failed())?;
-    let account_wrap = AccountWrap::seal(&export_key, &account_id, &user_key)
-        .map_err(|_| failed())?
-        .to_bytes();
     let pair = UserHybridKeypair::generate().map_err(|_| failed())?;
     let session = insert_user_key(user_key)?;
     let wrapped = with_session(session, |it| {
-        pair.seal(it.subkeys.hybrid_keypair_wrap_key(), &account_id)
-            .map_err(|_| failed())
+        Ok((
+            it.seal_account_wrap(&export_key, &account_id)?,
+            it.seal_keypair(&pair, &account_id)?,
+        ))
     });
-    let Ok(wrapped) = wrapped else {
+    let Ok((account_wrap, wrapped_keypair)) = wrapped else {
         lock(session);
         return Err(failed());
     };
@@ -119,7 +119,7 @@ pub fn opaque_register_finish(state: u32, response: &[u8]) -> Result<Registered,
         public_xwing: pair.kem().public_key().to_bytes(),
         public_ed25519: public_ed25519.to_vec(),
         public_mldsa65: public_mldsa65.to_vec(),
-        wrapped_keypair: wrapped.to_bytes(),
+        wrapped_keypair,
     })
 }
 
@@ -151,12 +151,10 @@ pub fn opaque_password_change_finish(
         .finish(&password, &response)
         .map_err(|_| failed())?
         .into_parts();
-    let account_wrap = with_session(session, |it| {
-        AccountWrap::seal(&export_key, &account_id, &it.user_key).map_err(|_| failed())
-    })?;
+    let account_wrap = with_session(session, |it| it.seal_account_wrap(&export_key, &account_id))?;
     Ok(PasswordChange {
         message: message.to_bytes().expose().to_vec(),
-        account_wrap: account_wrap.to_bytes(),
+        account_wrap,
     })
 }
 
@@ -226,10 +224,11 @@ pub fn unlock_with_account_wrap(login: u32, account_wrap: &[u8]) -> Result<u32, 
     } = CONFIRMED
         .with(|logins| logins.take(login))
         .ok_or_else(|| USED.to_owned())?;
-    let user_key = AccountWrap::from_bytes(account_wrap)
-        .and_then(|wrap| wrap.open(&export_key, &account_id))
-        .map_err(|_| "unlock failed".to_owned())?;
-    insert_user_key(user_key)
+    insert(Session::open_account_wrap(
+        &export_key,
+        &account_id,
+        account_wrap,
+    ))
 }
 
 /// Wipes a registration or login at any step. Returns whether there was one.

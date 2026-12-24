@@ -5,6 +5,7 @@ members = [
     "crates/oriel-domain",
     "crates/oriel-store",
     "crates/oriel-ipc-proto",
+    "crates/oriel-client",
     "crates/oriel-wasm",
     "crates/oriel-uniffi",
 ]
@@ -18,6 +19,7 @@ publish = false
 [workspace.dependencies]
 aes = { version = "0.9.4", default-features = false, features = ["zeroize"] }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+base64ct = { version = "1.8.3", default-features = false, features = ["alloc"] }
 blake2 = { version = "0.11.0", default-features = false, features = ["zeroize"] }
 cbc = { version = "0.2.1", default-features = false, features = ["alloc", "zeroize"] }
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
@@ -34,6 +36,7 @@ ml-kem = { version = "0.3.8", default-features = false, features = ["alloc", "ha
 opaque-ke = { version = "=4.0.1", default-features = false, features = ["ristretto255"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 pbkdf2 = { version = "0.13.0", default-features = false, features = ["hmac"] }
+oriel-client = { path = "crates/oriel-client", version = "0.5.0", default-features = false }
 oriel-crypto = { path = "crates/oriel-crypto", version = "0.5.0" }
 oriel-domain = { path = "crates/oriel-domain", version = "0.5.0" }
 oriel-ipc-proto = { path = "crates/oriel-ipc-proto", version = "0.5.0" }
