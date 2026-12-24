@@ -16,3 +16,8 @@ Thumbs.db
 *~
 .idea/
 .vscode/
+
+# Android library build outputs
+/bindings/android/build/
+/bindings/android/.gradle/
+/bindings/android/.kotlin/

@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 js-sys.workspace = true
+oriel-client.workspace = true
 oriel-crypto.workspace = true
 oriel-domain.workspace = true
 oriel-ipc-proto.workspace = true

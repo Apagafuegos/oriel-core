@@ -1,0 +1,7 @@
+[bindings.kotlin]
+package_name = "com.oriel.core"
+cdylib_name = "oriel_uniffi"
+android = true
+
+[bindings.swift]
+module_name = "OrielCore"

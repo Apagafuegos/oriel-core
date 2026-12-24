@@ -11,7 +11,8 @@ Shared Rust cryptographic, vault domain, encrypted local store, IPC protocol, an
 - `crates/oriel-store` — Native-only SQLCipher encrypted local store, HMAC domain index, delta sync state machine, and tamper-evident audit log.
 - `crates/oriel-ipc-proto` — Versioned `postcard` IPC envelopes and Noise-XX hybrid (`X25519 + ML-KEM-768`) authenticated channel.
 - `crates/oriel-wasm` — Opaque-handle WebAssembly binding (`@oriel/core-wasm`, excludes `oriel-store`).
-- `crates/oriel-uniffi` — UniFFI Kotlin (Android AAR) and Swift (`OrielCore.xcframework`) bindings.
+- `crates/oriel-client` — What every client does with a vault: the session, signing in, the vault on the device and its sync. Uses no network itself.
+- `crates/oriel-uniffi` — UniFFI Kotlin (Android AAR) and Swift (`OrielCore.xcframework`) bindings of `oriel-client`.
 
 ## Hybrid `OPAQUE + ML-KEM-768` Wire Formats (`oriel-crypto::opaque`, v1)
 

@@ -9,34 +9,28 @@ mod items;
 mod opaque;
 mod passkeys;
 
-use oriel_crypto::{
-    DeviceUnlockRecord, KdfParams, MasterPassword, SessionBlob, SessionMetadata, UserKey,
-    UserSubkeys,
-};
-use oriel_domain::agent::hmac_domain_index;
+use oriel_client::{Session, SessionError};
+use oriel_crypto::{KdfParams, MasterPassword, UserKey};
 
 pub use bridge::*;
 use handles::Handles;
 pub use items::*;
 pub use opaque::*;
+pub use oriel_client::{CreatedPasskey, PasskeyHome, RecordRef};
 pub use passkeys::*;
 
-struct UnlockedSession {
-    user_key: UserKey,
-    subkeys: UserSubkeys,
-}
-
 thread_local! {
-    static SESSIONS: Handles<UnlockedSession> = Handles::new();
+    static SESSIONS: Handles<Session> = Handles::new();
 }
 
 fn with_session<R>(
     handle: u32,
-    run: impl FnOnce(&UnlockedSession) -> Result<R, String>,
+    run: impl FnOnce(&Session) -> Result<R, SessionError>,
 ) -> Result<R, String> {
     SESSIONS
         .with(|sessions| sessions.read(handle, run))
         .ok_or_else(|| "vault locked".to_owned())?
+        .map_err(String::from)
 }
 
 fn master_password(password: &str) -> Result<MasterPassword, String> {
@@ -47,12 +41,14 @@ fn kdf_params(bytes: &[u8]) -> Result<KdfParams, String> {
     KdfParams::from_bytes(bytes).map_err(|_| "invalid kdf parameters".to_owned())
 }
 
+fn insert(session: Result<Session, SessionError>) -> Result<u32, String> {
+    let session = session?;
+    Ok(SESSIONS.with(|sessions| sessions.insert(session)))
+}
+
 /// Insert a `UserKey` into the opaque handle table and return its handle.
 pub fn insert_user_key(user_key: UserKey) -> Result<u32, String> {
-    let subkeys = user_key
-        .derive_subkeys()
-        .map_err(|_| "key derivation failed".to_owned())?;
-    Ok(SESSIONS.with(|sessions| sessions.insert(UnlockedSession { user_key, subkeys })))
+    insert(Session::new(user_key))
 }
 
 /// Unlock from a local `DeviceUnlockRecord` and master password.
@@ -62,13 +58,12 @@ pub fn unlock_with_password(
     password: &str,
     record_cbor: &[u8],
 ) -> Result<u32, String> {
-    let password = master_password(password)?;
-    let record = DeviceUnlockRecord::from_bytes(record_cbor)
-        .map_err(|_| "invalid unlock record".to_owned())?;
-    let user_key = record
-        .open(&password, account_id, device_id)
-        .map_err(|_| "unlock failed".to_owned())?;
-    insert_user_key(user_key)
+    insert(Session::unlock_with_password(
+        account_id,
+        device_id,
+        password,
+        record_cbor,
+    ))
 }
 
 /// Create the record that unlocks this device without the server.
@@ -79,12 +74,8 @@ pub fn create_unlock_record(
     password: &str,
     kdf_params_bytes: &[u8],
 ) -> Result<Vec<u8>, String> {
-    let password = master_password(password)?;
-    let params = kdf_params(kdf_params_bytes)?;
-    with_session(handle, |session| {
-        DeviceUnlockRecord::seal(&password, params, account_id, device_id, &session.user_key)
-            .map(|record| record.to_bytes())
-            .map_err(|_| "failed to create unlock record".to_owned())
+    with_session(handle, |it| {
+        it.create_unlock_record(account_id, device_id, password, kdf_params_bytes)
     })
 }
 
@@ -94,9 +85,7 @@ pub fn unlock_with_session_blob(
     blob_cbor: &[u8],
     now_unix: u64,
 ) -> Result<u32, String> {
-    let (user_key, _) = SessionBlob::open_bytes(blob_cbor, account_id, now_unix)
-        .map_err(|_| "session blob invalid or expired".to_owned())?;
-    insert_user_key(user_key)
+    insert(Session::unlock_with_blob(account_id, blob_cbor, now_unix))
 }
 
 /// Export a raw `SessionBlob` (caller MUST wrap via WebCrypto before storage).
@@ -107,16 +96,8 @@ pub fn export_session_blob(
     expires_at_unix: u64,
     auth_epoch: u64,
 ) -> Result<Vec<u8>, String> {
-    with_session(handle, |session| {
-        let metadata = SessionMetadata {
-            account_id: account_id.to_owned(),
-            created_at_unix,
-            expires_at_unix,
-            auth_epoch,
-        };
-        SessionBlob::export(&session.user_key, &metadata)
-            .map(|blob| blob.expose_bytes().to_vec())
-            .map_err(|_| "failed to create session blob".to_owned())
+    with_session(handle, |it| {
+        it.export_blob(account_id, created_at_unix, expires_at_unix, auth_epoch)
     })
 }
 
@@ -127,10 +108,5 @@ pub fn lock(handle: u32) -> bool {
 
 /// Compute the 32-byte blind HMAC domain index for `host_or_url`.
 pub fn domain_index(handle: u32, host_or_url: &str) -> Result<Option<Vec<u8>>, String> {
-    with_session(handle, |session| {
-        Ok(
-            hmac_domain_index(session.subkeys.domain_index_key(), host_or_url)
-                .map(|index| index.to_vec()),
-        )
-    })
+    with_session(handle, |it| Ok(it.domain_index(host_or_url)))
 }
