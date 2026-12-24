@@ -641,6 +641,11 @@ impl LocalVault {
         Ok(self.store.queue()?.len())
     }
 
+    /// Verifies the log of refused changes. Returns the number of its entries.
+    pub fn verify_audit_chain(&self) -> Result<usize, VaultError> {
+        Ok(self.store.verify_audit_chain()?)
+    }
+
     /// An item from the server, with what the store needs to know about it.
     pub(crate) fn incoming(&self, item: StoredItem, is_answer: bool) -> IncomingItem {
         let opened = open_item(&self.session, &self.record(&item.item_id), &item.ciphertext).ok();

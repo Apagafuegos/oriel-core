@@ -134,7 +134,7 @@ fn totp_matches_canonical_vectors() {
         let expected = str_field(vector, "expected_code");
         let code =
             oriel_uniffi::totp_now(uri.clone(), unix_secs).expect("valid canonical totp vector");
-        assert_eq!(code, expected, "totp {uri} @ {unix_secs}");
+        assert_eq!(code.code, expected, "totp {uri} @ {unix_secs}");
     }
 }
 
@@ -244,16 +244,19 @@ fn vault_session_opens_canonical_session_blob() {
     let db_path = temp_db_path("uniffi");
     let db_path_string = db_path.to_string_lossy().into_owned();
 
-    let vault = oriel_uniffi::VaultSession::open_with_session_blob(
-        db_path_string.clone(),
+    let key = oriel_uniffi::VaultKey::from_exported(
         account_id.clone(),
         blob.expose_bytes().to_vec(),
         u64_field(session, "open_at_unix"),
     )
-    .expect("open vault session from canonical blob");
-    assert!(!vault.is_locked(), "session must be unlocked after open");
+    .expect("open canonical blob");
+    let vault = oriel_uniffi::Vault::open(&key, account_id.clone(), db_path_string.clone())
+        .expect("open vault");
+    assert!(!vault.is_locked(), "vault must be unlocked after open");
+    // A key opens one vault.
+    assert!(oriel_uniffi::Vault::open(&key, account_id, db_path_string.clone()).is_err());
 
-    // Round-trip an item through the mobile encryption surface.
+    // Round-trip an item through the mobile surface.
     let item = VaultItem::new(
         str_field(envelope, "name"),
         ItemData::Login(Login {
@@ -264,33 +267,13 @@ fn vault_session_opens_canonical_session_blob() {
         UnixMillis(1_700_000_000_000),
     );
     let item_json = item.to_json().expect("serialize vault item");
-    let item_json = std::str::from_utf8(item_json.expose())
-        .expect("utf-8 item json")
-        .to_owned();
-
-    let tenant_id = str_field(envelope, "tenant_id");
-    let item_id = str_field(envelope, "item_id");
-    let field_path = str_field(envelope, "field_path");
-
-    let ciphertext = vault
-        .encrypt_item(
-            item_json,
-            tenant_id.clone(),
-            item_id.clone(),
-            field_path.clone(),
-        )
-        .expect("encrypt item");
-
+    let id = vault
+        .create(item_json.expose().to_vec(), 1_700_000_000_000)
+        .expect("create item");
     let password = vault
-        .decrypt_item_field(
-            ciphertext,
-            tenant_id,
-            item_id,
-            field_path,
-            "password".to_owned(),
-        )
+        .field(id, "password".to_owned(), false)
         .expect("decrypt password");
-    assert_eq!(password, str_field(envelope, "password"));
+    assert_eq!(password, str_field(envelope, "password").into_bytes());
 
     assert_eq!(vault.verify_audit_chain().expect("audit chain"), 0);
     vault.lock();
