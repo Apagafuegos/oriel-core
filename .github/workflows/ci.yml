@@ -10,6 +10,8 @@ on:
 permissions:
   contents: read
 
+# GitHub keeps 10 GB of caches per repository. Only main saves, because every pull request can read
+# those, while a cache of a pull request or a tag only pushes them out.
 env:
   CARGO_TERM_COLOR: always
 
@@ -35,6 +37,8 @@ jobs:
           toolchain: "1.99.1"
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo check --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
@@ -49,6 +53,8 @@ jobs:
           toolchain: "1.99.1"
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo check -p oriel-crypto -p oriel-domain -p oriel-ipc-proto -p oriel-wasm --target wasm32-unknown-unknown
 
   package:
@@ -65,6 +71,7 @@ jobs:
           node-version: 24
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
             . -> target/wasm
@@ -96,6 +103,8 @@ jobs:
           components: clippy
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy -p oriel-crypto --target ${{ matrix.target }} -- -D warnings
 
   android:
@@ -116,6 +125,11 @@ jobs:
       # No cache for a release: nothing from another run may get into it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: github.ref_type != 'tag'
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-disabled: ${{ github.ref_type == 'tag' }}
       - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" > /dev/null
       - run: ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/$NDK" bindings/android/build.sh
       - run: ./gradlew publishReleasePublicationToReleaseRepository
