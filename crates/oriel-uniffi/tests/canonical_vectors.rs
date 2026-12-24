@@ -283,3 +283,14 @@ fn vault_session_opens_canonical_session_blob() {
     let _ = std::fs::remove_file(format!("{db_path_string}-wal"));
     let _ = std::fs::remove_file(format!("{db_path_string}-shm"));
 }
+
+#[test]
+fn stretches_a_pin_with_its_salt() {
+    let stretch = |pin: &[u8], salt: &[u8]| oriel_uniffi::stretch_pin(pin.into(), salt.into());
+    let key = stretch(b"123456", &[1; 32]).unwrap();
+    assert_eq!(key.len(), 32);
+    assert_eq!(key, stretch(b"123456", &[1; 32]).unwrap());
+    assert_ne!(key, stretch(b"123457", &[1; 32]).unwrap());
+    assert_ne!(key, stretch(b"123456", &[2; 32]).unwrap());
+    assert!(stretch(b"123456", &[1; 16]).is_err());
+}

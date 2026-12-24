@@ -19,13 +19,13 @@ bindgen = ["uniffi/cli"]
 
 [dependencies]
 oriel-client = { workspace = true, features = ["store"] }
+oriel-crypto.workspace = true
 oriel-domain.workspace = true
 thiserror.workspace = true
 uniffi.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-oriel-crypto.workspace = true
 serde_json.workspace = true
 
 [lints]

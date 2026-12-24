@@ -11,6 +11,7 @@ mod vault;
 use std::sync::{Mutex, MutexGuard};
 
 use oriel_client::{AuthError, ServerUrlError, SyncError, VaultError};
+use oriel_crypto::{KdfParams, MasterPassword, derive_password_wrapping_key};
 use oriel_domain::{
     generator::{PassphraseOptions, PasswordOptions, generate_passphrase, generate_password},
     strength::estimate_strength,
@@ -205,6 +206,18 @@ pub fn generate_diceware_passphrase(words: u32) -> Result<String, OrielError> {
 pub fn password_strength_score(password: String, user_inputs: Vec<String>) -> u8 {
     let inputs: Vec<&str> = user_inputs.iter().map(String::as_str).collect();
     estimate_strength(&password, &inputs).score.as_u8()
+}
+
+/// Makes a PIN slow to guess. `salt` is 32 random bytes. Too weak alone: put the
+/// result through a key of the hardware before it protects anything.
+#[uniffi::export]
+pub fn stretch_pin(pin: Vec<u8>, salt: Vec<u8>) -> Result<Vec<u8>, OrielError> {
+    let pin = zeroize::Zeroizing::new(pin);
+    let pin = MasterPassword::new(text(&pin)?).map_err(|_| OrielError::Malformed)?;
+    let salt = salt.try_into().map_err(|_| OrielError::Malformed)?;
+    derive_password_wrapping_key(&pin, &salt, KdfParams::DEFAULT)
+        .map(|it| it.expose().to_vec())
+        .map_err(|_| OrielError::Malformed)
 }
 
 /// Whether a master password is hard enough to guess for this account.
