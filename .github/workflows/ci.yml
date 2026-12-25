@@ -68,6 +68,12 @@ jobs:
           workspaces: |
             .
             . -> target/wasm
+      # `wasm-bindgen` takes longer to compile than the package itself.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: wasm-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bindings/wasm/tools.mjs', 'Cargo.lock') }}
+          restore-keys: wasm-tools-${{ runner.os }}-${{ runner.arch }}-
+          path: target/tools
       - run: npm run build
         working-directory: bindings/wasm
       # Both use the optimized file, the very one that a release contains.
