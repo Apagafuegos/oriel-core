@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.99.1"
 publish = false
@@ -36,11 +36,11 @@ ml-kem = { version = "0.3.8", default-features = false, features = ["alloc", "ha
 opaque-ke = { version = "=4.0.1", default-features = false, features = ["ristretto255"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 pbkdf2 = { version = "0.13.0", default-features = false, features = ["hmac"] }
-oriel-client = { path = "crates/oriel-client", version = "0.7.0", default-features = false }
-oriel-crypto = { path = "crates/oriel-crypto", version = "0.7.0" }
-oriel-domain = { path = "crates/oriel-domain", version = "0.7.0" }
-oriel-ipc-proto = { path = "crates/oriel-ipc-proto", version = "0.7.0" }
-oriel-store = { path = "crates/oriel-store", version = "0.7.0" }
+oriel-client = { path = "crates/oriel-client", version = "0.8.0", default-features = false }
+oriel-crypto = { path = "crates/oriel-crypto", version = "0.8.0" }
+oriel-domain = { path = "crates/oriel-domain", version = "0.8.0" }
+oriel-ipc-proto = { path = "crates/oriel-ipc-proto", version = "0.8.0" }
+oriel-store = { path = "crates/oriel-store", version = "0.8.0" }
 postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 psl = "2.1.282"

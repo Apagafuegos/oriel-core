@@ -39,6 +39,12 @@ struct EncryptedExport {
     data: Option<String>,
 }
 
+/// Whether only the Bitwarden account that made this export can open it.
+pub(crate) fn is_account_restricted(input: &str) -> bool {
+    serde_json::from_str::<EncryptedExport>(input)
+        .is_ok_and(|header| header.encrypted && !header.password_protected)
+}
+
 /// Decrypt and import a password-protected Bitwarden JSON export.
 ///
 /// Supports both PBKDF2-SHA256 (`kdfType = 0`) and Argon2id (`kdfType = 1`)

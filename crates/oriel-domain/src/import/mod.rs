@@ -1,13 +1,14 @@
-//! Bitwarden vault importers.
+//! Importers for the exports of other password managers.
 //!
-//! Two unencrypted export formats are supported: the JSON export (including
-//! `fido2Credentials` and `sshKey`) and the RFC 4180 CSV export. Import never
-//! fails on a single bad record: it reports a structured [`ImportWarning`] and
-//! keeps the rest of the vault.
+//! Bitwarden's JSON export (including `fido2Credentials` and `sshKey`), also with
+//! a password, its CSV export, and the CSV files of browsers and other password
+//! managers. Import never fails on a single bad record: it reports a structured
+//! [`ImportWarning`] and keeps the rest of the vault.
 
 mod csv;
 mod encrypted;
 mod json;
+mod table;
 
 use crate::models::{Folder, UnixMillis, VaultItem};
 
@@ -72,8 +73,36 @@ pub struct BitwardenImportResult {
     pub items: Vec<VaultItem>,
     /// Non-fatal problems, in encounter order.
     pub warnings: Vec<ImportWarning>,
+    /// Names of the items that could not be mapped at all.
+    pub lost: Vec<String>,
 }
 crate::secret::redacted_debug!(BitwardenImportResult);
+
+/// Import a file of any format this build knows, whatever it is called.
+///
+/// Answers [`ImportError::EncryptedExportRequiresPassword`] when it needs the
+/// password that the export was made with.
+pub fn import_file(
+    input: &str,
+    password: Option<&str>,
+    now: UnixMillis,
+) -> Result<BitwardenImportResult, ImportError> {
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
+    if input.trim_start().starts_with('{') {
+        return match (json::import(input, now), password) {
+            (Err(ImportError::EncryptedExportRequiresPassword), None)
+                if encrypted::is_account_restricted(input) =>
+            {
+                Err(ImportError::AccountRestrictedExportUnsupported)
+            }
+            (Err(ImportError::EncryptedExportRequiresPassword), Some(password)) => {
+                encrypted::import_encrypted(input, password, now)
+            }
+            (result, _) => result,
+        };
+    }
+    csv::import(input, now).or_else(|_| table::import(input, now))
+}
 
 /// Import an unencrypted Bitwarden JSON export.
 ///
