@@ -1234,7 +1234,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-client"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64ct",
  "getrandom",
@@ -1250,7 +1250,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-crypto"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "argon2",
  "blake2",
@@ -1281,7 +1281,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-domain"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aes",
  "argon2",
@@ -1307,7 +1307,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-ipc-proto"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "chacha20poly1305",
  "hkdf 0.13.0",
@@ -1321,7 +1321,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-store"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "oriel-crypto",
  "oriel-domain",
@@ -1335,7 +1335,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-uniffi"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "oriel-client",
  "oriel-crypto",
@@ -1348,7 +1348,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-wasm"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "js-sys",
  "oriel-client",

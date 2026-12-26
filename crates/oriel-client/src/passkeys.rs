@@ -25,6 +25,9 @@ struct CreateRequest {
     user_display_name: Option<String>,
     algorithms: Vec<i64>,
     challenge: String,
+    /// What the system signs instead of the challenge. Then the response has no
+    /// client data, because only the system knows it.
+    client_data_hash: Option<String>,
     cross_origin: bool,
     top_origin: Option<String>,
     /// Alone controls the `UV` bit (CR-6).
@@ -38,6 +41,8 @@ struct GetRequest {
     origin: String,
     rp_id: Option<String>,
     challenge: String,
+    /// See [`CreateRequest`].
+    client_data_hash: Option<String>,
     cross_origin: bool,
     top_origin: Option<String>,
     allow_credentials: Vec<String>,
@@ -96,9 +101,16 @@ fn bytes(text: &str) -> Result<Vec<u8>, SessionError> {
 
 fn client_data(
     challenge: &str,
+    hash: Option<&str>,
     cross_origin: bool,
     top_origin: Option<String>,
 ) -> Result<ClientData, SessionError> {
+    if let Some(hash) = hash {
+        let hash = bytes(hash)?
+            .try_into()
+            .map_err(|_| SessionError::new("invalid client data hash"))?;
+        return Ok(ClientData::PrecomputedHash(hash));
+    }
     Ok(ClientData::Challenge {
         challenge: bytes(challenge)?,
         cross_origin,
@@ -132,7 +144,12 @@ impl Session {
         let now = UnixMillis(now_ms);
         let request = WebAuthnCreateRequest {
             user_handle: bytes(&request.user_handle)?,
-            client_data: client_data(&request.challenge, request.cross_origin, request.top_origin)?,
+            client_data: client_data(
+                &request.challenge,
+                request.client_data_hash.as_deref(),
+                request.cross_origin,
+                request.top_origin,
+            )?,
             origin: request.origin,
             rp_id: request.rp_id,
             rp_name: request.rp_name,
@@ -212,7 +229,12 @@ impl Session {
         let request: GetRequest =
             serde_json::from_str(request_json).map_err(|_| SessionError::new("invalid request"))?;
         let request = WebAuthnGetRequest {
-            client_data: client_data(&request.challenge, request.cross_origin, request.top_origin)?,
+            client_data: client_data(
+                &request.challenge,
+                request.client_data_hash.as_deref(),
+                request.cross_origin,
+                request.top_origin,
+            )?,
             allow_credentials: request
                 .allow_credentials
                 .iter()
