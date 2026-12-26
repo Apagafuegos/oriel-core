@@ -1,6 +1,6 @@
 {
   "name": "@oriel/core-wasm",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Oriel cryptography and vault models for browsers",
   "private": true,
   "type": "module",

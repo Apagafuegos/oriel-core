@@ -198,7 +198,7 @@ impl LocalVault {
             }))
     }
 
-    fn read(&self, id: &str) -> Result<(LocalItem, VaultItem), VaultError> {
+    pub(crate) fn read(&self, id: &str) -> Result<(LocalItem, VaultItem), VaultError> {
         let local = self.local(id)?.ok_or(VaultError::NotFound)?;
         let item = open_item(&self.session, &self.record(id), &local.ciphertext)?;
         Ok((local, item))

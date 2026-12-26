@@ -7,6 +7,8 @@
 mod auth;
 #[cfg(feature = "store")]
 mod detail;
+#[cfg(feature = "store")]
+mod import;
 mod items;
 mod passkeys;
 mod request;
@@ -23,6 +25,8 @@ pub use auth::{
 };
 #[cfg(feature = "store")]
 pub use detail::{DetailField, FieldKind, ItemDetail};
+#[cfg(feature = "store")]
+pub use import::{FileError, Import};
 pub use items::RecordRef;
 pub use passkeys::{CreatedPasskey, PasskeyHome, webauthn_validate_rp_id};
 pub use request::ApiRequest;
