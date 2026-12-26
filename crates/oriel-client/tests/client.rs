@@ -273,6 +273,18 @@ fn both_versions_of_a_conflict_stay() {
         .to_string();
         let credential = &passkeys[0].credential_id;
         phone.vault.use_passkey(&id, credential, &get).unwrap();
+        // The system has its own client data and gives only the hash of it.
+        let with_hash = |hash: &str| {
+            let mut request: Value = serde_json::from_str(&get).unwrap();
+            request["client_data_hash"] = hash.into();
+            phone
+                .vault
+                .use_passkey(&id, credential, &request.to_string())
+        };
+        let signed = with_hash("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").unwrap();
+        let signed: Value = serde_json::from_str(&signed).unwrap();
+        assert_eq!(signed["client_data_json"], "");
+        assert_eq!(with_hash("AAAA"), Err(VaultError::Passkey));
         let other = get.replace("https://a.example", "https://evil.example");
         let refused = phone.vault.use_passkey(&id, credential, &other);
         assert_eq!(refused, Err(VaultError::Passkey));
