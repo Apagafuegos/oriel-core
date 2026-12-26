@@ -9,6 +9,7 @@ use crate::models::{
     SecureNote, SshKey, SshKeyAlgorithm, UnixMillis, UriMatchRule, VaultItem,
 };
 use crate::secret::{Extra, SecretString};
+use crate::webauthn::b64url;
 
 /// Map an unencrypted Bitwarden JSON export.
 pub(super) fn import(input: &str, now: UnixMillis) -> Result<BitwardenImportResult, ImportError> {
@@ -48,10 +49,13 @@ pub(super) fn import(input: &str, now: UnixMillis) -> Result<BitwardenImportResu
                     item_name: None,
                     message: "item is not a json object".to_owned(),
                 });
+                result.lost.push(String::new());
                 continue;
             };
             if let Some(vault_item) = convert_item(item, index, now, &mut result.warnings) {
                 result.items.push(vault_item);
+            } else {
+                result.lost.push(text(item, "name").unwrap_or_default());
             }
         }
     }
@@ -196,7 +200,7 @@ fn passkey(
     warnings: &mut Vec<ImportWarning>,
 ) -> Passkey {
     Passkey {
-        credential_id: text(credential, "credentialId").unwrap_or_default(),
+        credential_id: credential_id(&text(credential, "credentialId").unwrap_or_default()),
         algorithm: passkey_algorithm(credential, index, name, warnings),
         private_key: secret(credential, "keyValue").unwrap_or_default(),
         rp_id: text(credential, "rpId").unwrap_or_default(),
@@ -211,6 +215,27 @@ fn passkey(
     }
 }
 
+/// Bitwarden writes the ID of its own passkeys as a UUID, and that of others as
+/// `b64.` and base64url. Sites know the bytes.
+fn credential_id(raw: &str) -> String {
+    if let Some(encoded) = raw.strip_prefix("b64.") {
+        return encoded.trim_end_matches('=').to_owned();
+    }
+    let hex: Vec<u8> = raw.bytes().filter(|it| *it != b'-').collect();
+    let is_uuid = raw.len() == 36 && hex.len() == 32;
+    let bytes: Option<Vec<u8>> = hex
+        .chunks(2)
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair).ok()?;
+            u8::from_str_radix(pair, 16).ok()
+        })
+        .collect();
+    match bytes {
+        Some(bytes) if is_uuid => b64url::encode(&bytes),
+        _ => raw.to_owned(),
+    }
+}
+
 /// Map the passkey algorithm, which Bitwarden splits across two fields.
 fn passkey_algorithm(
     credential: &Map<String, Value>,
@@ -219,6 +244,8 @@ fn passkey_algorithm(
     warnings: &mut Vec<ImportWarning>,
 ) -> PasskeyAlgorithm {
     let raw = text(credential, "keyAlgorithm")
+        // Says only the family.
+        .filter(|it| it != "ECDSA")
         .or_else(|| text(credential, "keyCurve"))
         .unwrap_or_default();
     match raw.as_str() {

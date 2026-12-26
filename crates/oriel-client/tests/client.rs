@@ -7,8 +7,8 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use oriel_client::{
-    AuthError, Device, FieldKind, LocalVault, Register, SecondFactor, Session, SignIn, SignInStep,
-    SignedIn, Sync, SyncError, VaultError, new_uuid,
+    AuthError, Device, FieldKind, FileError, LocalVault, Register, SecondFactor, Session, SignIn,
+    SignInStep, SignedIn, Sync, SyncError, VaultError, new_uuid,
 };
 use serde_json::{Value, json};
 use support::Server;
@@ -410,4 +410,53 @@ fn a_protected_item_needs_confirmation_and_secrets_are_only_named() {
     assert!(vault.draft(&id, false).is_err());
     let json = item.to_string();
     assert!(vault.update(&id, 0, &json, false, NOW).is_err());
+}
+
+#[test]
+fn a_file_goes_in_once_and_completely() {
+    let (mut server, folder) = (Server::new(), Folder::new());
+    let [mut a, mut b] = two_phones(&mut server, &folder.0);
+    let kept = login("Kept", "https://kept.example");
+    a.vault.create(&kept, NOW).unwrap();
+    let file = json!({
+        "encrypted": false,
+        "folders": [{ "id": "f1", "name": "Work" }],
+        "items": [
+            { "type": 1, "name": "Other name", "login": {
+                "username": "jane", "password": "s3cret-marker",
+                "uris": [{ "uri": "https://www.kept.example/login" }] } },
+            { "type": 1, "name": "New", "folderId": "f1", "creationDate": "2024-01-02T03:04:05.000Z",
+              "login": { "username": "jane", "password": "x", "uris": [{ "uri": "https://new.example" }] } },
+            { "type": 1, "name": "New", "login": {
+                "username": "jane", "password": "x", "uris": [{ "uri": "https://new.example" }] } },
+            { "type": 2, "name": "Note", "notes": "text" },
+            { "type": 2, "name": "Thrown away", "deletedDate": "2024-01-02T03:04:05.000Z" },
+            { "type": 77, "name": "Strange" },
+        ],
+    })
+    .to_string();
+
+    let import = a.vault.read_import(&file, None, NOW).unwrap();
+    // One is here already, and one is in the file twice.
+    assert_eq!((import.len(), import.known), (2, 2));
+    assert_eq!(import.lost, ["Strange"]);
+    assert_eq!(a.names(), ["Kept"]);
+    assert_eq!(a.vault.import(&import, NOW).unwrap(), 2);
+    assert_eq!(a.names(), ["Kept", "New", "Note"]);
+    assert_eq!(a.vault.matches("https://new.example").unwrap().len(), 1);
+
+    a.sync(&mut server).unwrap();
+    b.sync(&mut server).unwrap();
+    assert_eq!(b.names(), ["Kept", "New", "Note"]);
+    let new = &b.vault.matches("https://new.example").unwrap()[0].item;
+    let draft = b.vault.draft(&new.summary.id, false).unwrap();
+    let draft: Value = serde_json::from_str(&draft).unwrap();
+    assert_eq!(draft["tags"], json!(["Work"]));
+    assert_eq!(draft["created_at"], 1_704_164_645_000_i64);
+
+    let again = b.vault.read_import(&file, None, NOW).unwrap();
+    assert!(again.is_empty());
+    for (file, error) in [("{}", FileError::Unknown), ("hello", FileError::Unknown)] {
+        assert_eq!(a.vault.read_import(file, None, NOW).err(), Some(error));
+    }
 }

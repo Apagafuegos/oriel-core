@@ -41,21 +41,26 @@ pub struct ListedItem {
     /// The server does not have the last change yet.
     pub is_pending: bool,
 }
+impl From<oriel_domain::models::ItemKind> for ItemKind {
+    fn from(kind: oriel_domain::models::ItemKind) -> Self {
+        use oriel_domain::models::ItemKind as Kind;
+        match kind {
+            Kind::Login => Self::Login,
+            Kind::ApiKey => Self::ApiKey,
+            Kind::PaymentCard => Self::PaymentCard,
+            Kind::Identity => Self::Identity,
+            Kind::SecureNote => Self::SecureNote,
+            Kind::SshKey => Self::SshKey,
+            Kind::Other(_) => Self::Other,
+        }
+    }
+}
 impl From<oriel_client::ListedItem> for ListedItem {
     fn from(listed: oriel_client::ListedItem) -> Self {
-        use oriel_domain::models::ItemKind as Kind;
         let it = listed.summary;
         Self {
             id: it.id,
-            kind: match it.kind {
-                Kind::Login => ItemKind::Login,
-                Kind::ApiKey => ItemKind::ApiKey,
-                Kind::PaymentCard => ItemKind::PaymentCard,
-                Kind::Identity => ItemKind::Identity,
-                Kind::SecureNote => ItemKind::SecureNote,
-                Kind::SshKey => ItemKind::SshKey,
-                Kind::Other(_) => ItemKind::Other,
-            },
+            kind: it.kind.into(),
             name: it.name,
             subtitle: it.subtitle,
             addresses: it.uris.into_iter().map(|uri| uri.uri).collect(),
@@ -159,6 +164,40 @@ pub struct ListedPasskey {
     pub credential_id: String,
     pub user_name: Option<String>,
     pub user_display_name: Option<String>,
+}
+
+/// How many items of a kind there are.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct KindCount {
+    pub kind: ItemKind,
+    pub count: u32,
+}
+
+/// What the file of another password manager would add. Holds its secrets, so
+/// destroy it when the vault locks.
+#[derive(uniffi::Object)]
+pub struct Import(oriel_client::Import);
+
+#[uniffi::export]
+impl Import {
+    /// The new items, the most common kind first.
+    pub fn kinds(&self) -> Vec<KindCount> {
+        let kinds = self.0.kinds().into_iter().map(|(kind, count)| KindCount {
+            kind: kind.into(),
+            count: u32::try_from(count).unwrap_or(u32::MAX),
+        });
+        kinds.collect()
+    }
+
+    /// How many are in the vault already. They are left out.
+    pub fn known(&self) -> u32 {
+        u32::try_from(self.0.known).unwrap_or(u32::MAX)
+    }
+
+    /// Names of what this version cannot keep.
+    pub fn lost(&self) -> Vec<String> {
+        self.0.lost.clone()
+    }
 }
 
 /// The open vault of this device. Everything fails with `Locked` after
@@ -273,6 +312,27 @@ impl Vault {
         let json = Zeroizing::new(json);
         let json = text(&json)?;
         self.run(|it| it.create(json, now_ms))
+    }
+
+    /// Reads the export of another password manager, and stores nothing yet.
+    /// `password` is the one that the file was exported with.
+    pub fn read_import(
+        &self,
+        file: Vec<u8>,
+        password: Option<Vec<u8>>,
+        now_ms: i64,
+    ) -> Result<Import, OrielError> {
+        let (file, password) = (Zeroizing::new(file), password.map(Zeroizing::new));
+        let file = std::str::from_utf8(&file).map_err(|_| OrielError::UnknownFile)?;
+        let password = password.as_ref().map(|it| text(it)).transpose()?;
+        self.run(|it| it.read_import(file, password, now_ms))
+            .map(Import)
+    }
+
+    /// Stores all of it, or nothing. The next sync sends it.
+    pub fn import(&self, import: &Import, now_ms: i64) -> Result<u32, OrielError> {
+        self.run(|it| it.import(&import.0, now_ms))
+            .map(|it| u32::try_from(it).unwrap_or(u32::MAX))
     }
 
     /// Stores an edited [`Vault::draft`]. `revision` is that of the item when

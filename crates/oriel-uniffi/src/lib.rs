@@ -10,7 +10,7 @@ mod vault;
 
 use std::sync::{Mutex, MutexGuard};
 
-use oriel_client::{AuthError, ServerUrlError, SyncError, VaultError};
+use oriel_client::{AuthError, FileError, ServerUrlError, SyncError, VaultError};
 use oriel_crypto::{KdfParams, MasterPassword, derive_password_wrapping_key};
 use oriel_domain::{
     generator::{PassphraseOptions, PasswordOptions, generate_passphrase, generate_password},
@@ -63,6 +63,28 @@ pub enum OrielError {
     /// This step does not belong here.
     #[error("invalid or used state")]
     Used,
+    /// The file was exported with a password.
+    #[error("the file needs its password")]
+    FilePasswordNeeded,
+    #[error("wrong password of the file")]
+    WrongFilePassword,
+    /// Only the account that made the file can open it.
+    #[error("the file belongs to another account")]
+    FileOfOtherAccount,
+    #[error("not an export that this version knows")]
+    UnknownFile,
+}
+
+impl From<FileError> for OrielError {
+    fn from(error: FileError) -> Self {
+        match error {
+            FileError::PasswordNeeded => Self::FilePasswordNeeded,
+            FileError::WrongPassword => Self::WrongFilePassword,
+            FileError::OtherAccount => Self::FileOfOtherAccount,
+            FileError::Unknown => Self::UnknownFile,
+            FileError::Vault(error) => error.into(),
+        }
+    }
 }
 
 impl From<AuthError> for OrielError {

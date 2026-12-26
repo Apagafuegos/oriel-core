@@ -3,6 +3,7 @@
 
 use super::{
     ImportError, import_bitwarden_csv, import_bitwarden_encrypted_json, import_bitwarden_json,
+    import_file,
 };
 use crate::models::{
     CustomFieldKind, ItemData, PasskeyAlgorithm, SshKeyAlgorithm, UnixMillis, UriMatchRule,
@@ -646,5 +647,99 @@ fn encrypted_bitwarden_json_pbkdf2_and_argon2id_round_trip() {
     assert_eq!(
         import_bitwarden_encrypted_json(bad_kdf, password, now()).unwrap_err(),
         ImportError::UnsupportedKdf
+    );
+}
+
+fn login_of(item: &crate::models::VaultItem) -> &crate::models::Login {
+    match &item.data {
+        ItemData::Login(login) => login,
+        _ => panic!("not a login"),
+    }
+}
+
+#[test]
+fn files_of_browsers_and_other_managers_are_known_by_their_columns() {
+    // The headers as each program writes them.
+    let files = [
+        "name,url,username,password,note\r\nExample,https://example.com/login,jane, p,\"a\"\"b\r\n,c \",hi\r\n",
+        "\u{feff}Title,URL,Username,Password,Notes,OTPAuth\nExample,https://example.com/login,jane,\" p,\"\"a\",hi,\n",
+        "Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\nExample,https://example.com/login,jane,x,,false,false,,hi\n",
+        "url,username,password,totp,extra,name,grouping,fav\nhttps://example.com/login,jane,x,,hi,Example,Work,1\n",
+        "type,name,url,email,username,password,note,totp,createTime,modifyTime\nlogin,Example,https://example.com/login,jane,,x,hi,,1,1\n",
+        "\"Group\",\"Title\",\"Username\",\"Password\",\"URL\",\"Notes\",\"TOTP\"\n\"Root\",\"Example\",\"jane\",\"x\",\"https://example.com/login\",\"hi\",\"\"\n",
+    ];
+    for file in files {
+        let result = import_file(file, None, now()).unwrap();
+        assert_eq!(result.items.len(), 1, "{file}");
+        let item = &result.items[0];
+        assert_eq!(item.name, "Example");
+        assert_eq!(login_of(item).username.as_deref(), Some("jane"));
+        assert_eq!(login_of(item).uris[0].uri, "https://example.com/login");
+        assert!(login_of(item).password.is_some());
+    }
+    let safari = import_file(files[1], None, now()).unwrap();
+    let password = login_of(&safari.items[0]).password.as_ref().unwrap();
+    assert_eq!(password.expose(), " p,\"a");
+    let lastpass = import_file(files[3], None, now()).unwrap();
+    assert!(lastpass.items[0].favorite);
+    assert_eq!(lastpass.folders[0].folder.name, "Work");
+}
+
+#[test]
+fn a_file_without_names_or_with_apps_still_makes_sense() {
+    let firefox = "\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\",\"guid\",\"timeCreated\",\"timeLastUsed\",\"timePasswordChanged\"\n\
+        \"https://www.example.com\",\"jane\",\"x\",,\"\",\"{1}\",\"1\",\"1\",\"1\"\n";
+    let result = import_file(firefox, None, now()).unwrap();
+    assert_eq!(result.items[0].name, "example.com");
+    let app = "name,url,username,password,note\n,android://aGFzaA==@com.example.app/,jane,x,\n";
+    let result = import_file(app, None, now()).unwrap();
+    assert_eq!(
+        login_of(&result.items[0]).uris[0].uri,
+        "androidapp://com.example.app"
+    );
+    let note = "url,username,password,totp,extra,name,grouping,fav\nhttp://sn,,,,secret,Wifi,,0\n";
+    let result = import_file(note, None, now()).unwrap();
+    assert!(matches!(result.items[0].data, ItemData::SecureNote(_)));
+    for other in ["", "hello", "a,b\n1,2\n", "[1]"] {
+        assert!(import_file(other, None, now()).is_err());
+    }
+}
+
+#[test]
+fn passkeys_get_the_id_and_the_key_that_sites_know() {
+    let export = |id: &str| {
+        format!(
+            r#"{{"encrypted":false,"items":[{{"type":1,"name":"a","login":{{"fido2Credentials":[{{
+            "credentialId":"{id}","keyType":"public-key","keyAlgorithm":"ECDSA","keyCurve":"P-256",
+            "keyValue":"a2V5","rpId":"a.example","counter":"0","discoverable":"true"}}]}}}}]}}"#
+        )
+    };
+    for (id, expected) in [
+        (
+            "00010203-0405-0607-0809-0a0b0c0d0eff",
+            "AAECAwQFBgcICQoLDA0O_w",
+        ),
+        ("b64.Y3JlZA", "Y3JlZA"),
+        ("Y3JlZA", "Y3JlZA"),
+    ] {
+        let result = import_file(&export(id), None, now()).unwrap();
+        let passkey = &login_of(&result.items[0]).passkeys[0];
+        assert_eq!(passkey.credential_id, expected);
+        assert_eq!(passkey.algorithm, PasskeyAlgorithm::Es256);
+        assert!(result.warnings.is_empty());
+    }
+}
+
+#[test]
+fn a_locked_file_says_what_it_needs() {
+    let theirs = r#"{"encrypted":true,"encKeyValidation_DO_NOT_EDIT":"x","items":[]}"#;
+    assert_eq!(
+        import_file(theirs, None, now()),
+        Err(ImportError::AccountRestrictedExportUnsupported)
+    );
+    let locked = r#"{"encrypted":true,"passwordProtected":true,"salt":"x","kdfType":0}"#;
+    assert_eq!(
+        import_file(locked, None, now()),
+        Err(ImportError::EncryptedExportRequiresPassword)
     );
 }

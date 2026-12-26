@@ -44,6 +44,10 @@ pub(super) fn import(input: &str, now: UnixMillis) -> Result<BitwardenImportResu
     let username_column = column("login_username");
     let password_column = column("login_password");
     let totp_column = column("login_totp");
+    // Proton Pass has a type and a name too.
+    if uri_column.is_none() && password_column.is_none() {
+        return Err(ImportError::InvalidCsv);
+    }
 
     let mut result = BitwardenImportResult::default();
     for (index, record) in records.iter().skip(1).enumerate() {
@@ -91,6 +95,7 @@ pub(super) fn import(input: &str, now: UnixMillis) -> Result<BitwardenImportResu
                     item_name: Some(name.clone()),
                     message: format!("unknown bitwarden item type `{other}`"),
                 });
+                result.lost.push(name);
                 continue;
             }
         };
@@ -122,7 +127,7 @@ pub(super) fn import(input: &str, now: UnixMillis) -> Result<BitwardenImportResu
 ///
 /// Supports quoted fields, `""` escaped quotes, embedded newlines, and both
 /// `\r\n` and `\n` record separators. An unclosed quote is rejected.
-fn parse_csv(input: &str) -> Result<Vec<Vec<String>>, ImportError> {
+pub(super) fn parse_csv(input: &str) -> Result<Vec<Vec<String>>, ImportError> {
     let mut records: Vec<Vec<String>> = Vec::new();
     let mut record: Vec<String> = Vec::new();
     let mut field = String::new();
@@ -172,21 +177,21 @@ fn parse_csv(input: &str) -> Result<Vec<Vec<String>>, ImportError> {
 }
 
 /// Read one cell, treating a short record as a run of empty cells.
-fn cell(record: &[String], column: Option<usize>) -> &str {
+pub(super) fn cell(record: &[String], column: Option<usize>) -> &str {
     column
         .and_then(|index| record.get(index))
         .map_or("", String::as_str)
 }
 
 /// A non-empty string as `Some`, or `None`.
-fn non_empty(value: &str) -> Option<String> {
+pub(super) fn non_empty(value: &str) -> Option<String> {
     let value = value.trim();
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-/// A non-empty value as a secret, or `None`.
-fn secret(value: &str) -> Option<SecretString> {
-    non_empty(value).map(SecretString::new)
+/// A non-empty value as a secret, or `None`. A space can belong to a password.
+pub(super) fn secret(value: &str) -> Option<SecretString> {
+    (!value.is_empty()).then(|| SecretString::from(value))
 }
 
 /// Bitwarden writes booleans as `1`/`true` (case-insensitive).
