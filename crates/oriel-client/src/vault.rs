@@ -15,10 +15,10 @@ use oriel_store::{Change, IncomingItem, QueuedWrite, StoreError, StoredItem, Vau
 use serde_json::Value;
 
 use crate::detail::{ItemDetail, detail_of};
-use crate::items::{open, open_item, seal};
+use crate::items::{open_item, seal};
 use crate::{PasskeyHome, RecordRef, Session, SessionError};
 
-const SCHEMA_VERSION: i32 = 1;
+pub(crate) const SCHEMA_VERSION: i32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum VaultError {
@@ -290,26 +290,6 @@ impl LocalVault {
         Ok(result)
     }
 
-    pub fn folders(&self) -> Result<Vec<NamedFolder>, VaultError> {
-        let mut folders: Vec<NamedFolder> = self
-            .store
-            .folders()?
-            .into_iter()
-            .filter(|it| it.deleted_at.is_none())
-            .filter_map(|it| {
-                let record = RecordRef::new(&self.user_id, &it.folder_id, "folder");
-                let text = open(&self.session, &record, &it.ciphertext).ok()?;
-                let value: Value = serde_json::from_slice(text.expose()).ok()?;
-                Some(NamedFolder {
-                    id: it.folder_id,
-                    name: value.get("name")?.as_str()?.to_owned(),
-                })
-            })
-            .collect();
-        folders.sort_by_cached_key(|it| it.name.to_lowercase());
-        Ok(folders)
-    }
-
     /// What a screen shows about an item. Secrets are only named.
     pub fn detail(&self, id: &str) -> Result<ItemDetail, VaultError> {
         let (local, item) = self.read(id)?;
@@ -480,8 +460,17 @@ impl LocalVault {
 
     /// Moves an item to the trash.
     pub fn trash(&mut self, id: &str, now_ms: i64) -> Result<(), VaultError> {
+        let change = Change {
+            enqueue: vec![(self.trash_of(id, now_ms)?, Vec::new())],
+            ..Change::default()
+        };
+        self.store.commit(&change, now_ms)?;
+        Ok(())
+    }
+
+    pub(crate) fn trash_of(&self, id: &str, now_ms: i64) -> Result<QueuedWrite, VaultError> {
         let local = self.local(id)?.ok_or(VaultError::NotFound)?;
-        let write = QueuedWrite {
+        Ok(QueuedWrite {
             item_id: local.id,
             write_id: new_uuid()?,
             expected_revision: local.revision,
@@ -490,13 +479,7 @@ impl LocalVault {
             schema_version: SCHEMA_VERSION,
             ciphertext: None,
             queued_at: now_ms,
-        };
-        let change = Change {
-            enqueue: vec![(write, Vec::new())],
-            ..Change::default()
-        };
-        self.store.commit(&change, now_ms)?;
-        Ok(())
+        })
     }
 
     /// Takes an item out of the trash.
@@ -638,7 +621,7 @@ impl LocalVault {
 
     /// How many changes the server does not have yet.
     pub fn pending_count(&self) -> Result<usize, VaultError> {
-        Ok(self.store.queue()?.len())
+        Ok(self.store.queue()?.len() + self.store.folder_queue()?.len())
     }
 
     /// Verifies the log of refused changes. Returns the number of its entries.

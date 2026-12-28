@@ -15,7 +15,9 @@ use thiserror::Error;
 use zeroize::Zeroize;
 
 pub use migrations::CURRENT_SCHEMA_VERSION;
-pub use records::{Answered, Change, IncomingItem, QueuedWrite, StoredFolder, StoredItem};
+pub use records::{
+    Answered, Change, IncomingItem, QueuedFolder, QueuedWrite, StoredFolder, StoredItem,
+};
 
 /// Errors returned by `oriel-store` operations.
 ///

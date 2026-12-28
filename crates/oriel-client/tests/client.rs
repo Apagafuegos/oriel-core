@@ -7,8 +7,8 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use oriel_client::{
-    AuthError, Device, FieldKind, FileError, LocalVault, Register, SecondFactor, Session, SignIn,
-    SignInStep, SignedIn, Sync, SyncError, VaultError, new_uuid,
+    Arrange, AuthError, Device, FieldKind, FileError, LocalVault, Register, SecondFactor, Session,
+    SignIn, SignInStep, SignedIn, Sync, SyncError, VaultError, new_uuid,
 };
 use serde_json::{Value, json};
 use support::Server;
@@ -459,4 +459,124 @@ fn a_file_goes_in_once_and_completely() {
     for (file, error) in [("{}", FileError::Unknown), ("hello", FileError::Unknown)] {
         assert_eq!(a.vault.read_import(file, None, NOW).err(), Some(error));
     }
+}
+
+fn arranged(phone: &Phone, name: &str) -> (Vec<String>, Option<String>) {
+    let items = phone.vault.list(NOW).unwrap().items;
+    let item = items.into_iter().find(|it| it.summary.name == name);
+    let item = item.unwrap().summary;
+    let folders = phone.vault.folders().unwrap();
+    let folder = folders
+        .into_iter()
+        .find(|it| Some(&it.id) == item.folder_id.as_ref());
+    (item.tags, folder.map(|it| it.name))
+}
+fn folders(phone: &Phone) -> Vec<String> {
+    let folders = phone.vault.folders().unwrap();
+    folders.into_iter().map(|it| it.name).collect()
+}
+
+#[test]
+fn many_items_are_sorted_at_once() {
+    let (mut server, folder) = (Server::new(), Folder::new());
+    let [mut a, mut b] = two_phones(&mut server, &folder.0);
+    let mut protected: Value = serde_json::from_str(&login("Beta", "b.example")).unwrap();
+    protected["reprompt"] = true.into();
+    protected["tags"] = json!(["old", "work"]);
+    let ids = [
+        login("Alpha", "a.example"),
+        protected.to_string(),
+        login("Gamma", "c.example"),
+    ]
+    .map(|it| a.vault.create(&it, NOW).unwrap());
+    let family = a.vault.create_folder(" Family ", NOW).unwrap();
+    assert_eq!(a.vault.create_folder("family", NOW).unwrap(), family);
+    let change = Arrange {
+        add_tags: vec!["work".to_owned()],
+        remove_tags: vec!["old".to_owned()],
+        folder: Some(Some(family.clone())),
+        favorite: None,
+    };
+    let two = &ids[..2];
+    assert_eq!(a.vault.arrange(two, &change, NOW).unwrap(), 2);
+    assert_eq!(a.vault.arrange(two, &change, NOW).unwrap(), 0);
+    a.sync(&mut server).unwrap();
+    assert_eq!(a.vault.pending_count().unwrap(), 0);
+    b.sync(&mut server).unwrap();
+    let sorted = (vec!["work".to_owned()], Some("Family".to_owned()));
+    for name in ["Alpha", "Beta"] {
+        assert_eq!(arranged(&b, name), sorted);
+    }
+    assert_eq!(arranged(&b, "Gamma"), (vec![], None));
+    let draft: Value = serde_json::from_str(&b.vault.draft(&ids[1], true).unwrap()).unwrap();
+    assert_eq!(draft["data"]["login"]["password"], "s3cret-marker");
+    assert_eq!(draft["from_the_future"], json!([1]));
+
+    assert_eq!(b.vault.trash_all(two, NOW).unwrap(), 2);
+    assert_eq!(b.vault.trash_all(two, NOW).unwrap(), 0);
+    b.sync(&mut server).unwrap();
+    a.sync(&mut server).unwrap();
+    assert_eq!(a.names(), ["Gamma"]);
+}
+
+#[test]
+fn tags_are_renamed_joined_and_deleted_everywhere() {
+    let folder = Folder::new();
+    let [mut a, _] = two_phones(&mut Server::new(), &folder.0);
+    for (name, tags) in [("Alpha", json!(["a", "b"])), ("Beta", json!(["b", "Shop"]))] {
+        let mut item: Value = serde_json::from_str(&login(name, "a.example")).unwrap();
+        item["tags"] = tags;
+        a.vault.create(&item.to_string(), NOW).unwrap();
+    }
+    let tags = |phone: &Phone, name: &str| arranged(phone, name).0;
+    assert_eq!(a.vault.rename_tag("b", "B", NOW).unwrap(), "B");
+    assert_eq!(tags(&a, "Alpha"), ["a", "B"]);
+    // There is one already, which keeps its spelling.
+    assert_eq!(a.vault.rename_tag("B", "shop", NOW).unwrap(), "Shop");
+    assert_eq!(tags(&a, "Alpha"), ["a", "Shop"]);
+    assert_eq!(tags(&a, "Beta"), ["Shop"]);
+    assert!(a.vault.rename_tag("Shop", "  ", NOW).is_err());
+    assert_eq!(a.vault.delete_tag("Shop", NOW).unwrap(), 2);
+    assert_eq!(tags(&a, "Alpha"), ["a"]);
+}
+
+#[test]
+fn folders_are_renamed_joined_and_deleted_on_every_device() {
+    let (mut server, folder) = (Server::new(), Folder::new());
+    let [mut a, mut b] = two_phones(&mut server, &folder.0);
+    let item = a.vault.create(&login("Alpha", "a.example"), NOW).unwrap();
+    let [home, work] = ["Home", "Work"].map(|it| a.vault.create_folder(it, NOW).unwrap());
+    let into = Arrange {
+        folder: Some(Some(home.clone())),
+        ..Arrange::default()
+    };
+    a.vault.arrange(&[item], &into, NOW).unwrap();
+    a.sync(&mut server).unwrap();
+    b.sync(&mut server).unwrap();
+    assert_eq!(folders(&b), ["Home", "Work"]);
+
+    // Both change the same one. The last to arrive wins, and nothing is stuck.
+    a.vault.rename_folder(&home, "House", NOW).unwrap();
+    b.vault.rename_folder(&home, "Flat", NOW).unwrap();
+    a.sync(&mut server).unwrap();
+    b.sync(&mut server).unwrap();
+    a.sync(&mut server).unwrap();
+    for phone in [&a, &b] {
+        assert_eq!(folders(phone), ["Flat", "Work"]);
+        assert_eq!(phone.vault.pending_count().unwrap(), 0);
+    }
+
+    assert_eq!(a.vault.rename_folder(&home, "work", NOW).unwrap(), work);
+    a.sync(&mut server).unwrap();
+    b.sync(&mut server).unwrap();
+    assert_eq!(folders(&b), ["Work"]);
+    assert_eq!(arranged(&b, "Alpha").1.as_deref(), Some("Work"));
+
+    b.vault.delete_folder(&work, NOW).unwrap();
+    b.sync(&mut server).unwrap();
+    a.sync(&mut server).unwrap();
+    assert!(folders(&a).is_empty());
+    assert_eq!(arranged(&a, "Alpha"), (vec![], None));
+    assert_eq!(a.names(), ["Alpha"]);
+    assert_eq!(a.vault.delete_folder(&work, NOW), Err(VaultError::NotFound));
 }
