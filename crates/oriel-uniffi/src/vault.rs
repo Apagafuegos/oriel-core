@@ -94,6 +94,38 @@ pub struct Folder {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FolderChoice {
+    NoFolder,
+    Folder { id: String },
+}
+
+/// How many items are sorted differently. What is empty stays as it is.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Arrange {
+    pub add_tags: Vec<String>,
+    pub remove_tags: Vec<String>,
+    pub folder: Option<FolderChoice>,
+    pub is_favorite: Option<bool>,
+}
+impl From<Arrange> for oriel_client::Arrange {
+    fn from(it: Arrange) -> Self {
+        Self {
+            add_tags: it.add_tags,
+            remove_tags: it.remove_tags,
+            folder: it.folder.map(|folder| match folder {
+                FolderChoice::NoFolder => None,
+                FolderChoice::Folder { id } => Some(id),
+            }),
+            favorite: it.is_favorite,
+        }
+    }
+}
+
+fn count(it: usize) -> u32 {
+    u32::try_from(it).unwrap_or(u32::MAX)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum FieldKind {
     Text,
     /// Its value is not in here. Read it with [`Vault::field`].
@@ -511,6 +543,55 @@ impl Vault {
 
     pub fn restore(&self, id: String, now_ms: i64) -> Result<(), OrielError> {
         self.run(|it| it.restore(&id, now_ms))
+    }
+
+    /// Sorts many items at once, or none if it fails. Returns how many it has
+    /// changed.
+    pub fn arrange(
+        &self,
+        ids: Vec<String>,
+        change: Arrange,
+        now_ms: i64,
+    ) -> Result<u32, OrielError> {
+        self.run(|it| it.arrange(&ids, &change.into(), now_ms))
+            .map(count)
+    }
+
+    /// Returns how many there were.
+    pub fn trash_all(&self, ids: Vec<String>, now_ms: i64) -> Result<u32, OrielError> {
+        self.run(|it| it.trash_all(&ids, now_ms)).map(count)
+    }
+
+    /// Returns the ID of the folder. One that is called so already is used.
+    pub fn create_folder(&self, name: String, now_ms: i64) -> Result<String, OrielError> {
+        self.run(|it| it.create_folder(&name, now_ms))
+    }
+
+    /// If another folder is called so already, everything moves there. Returns
+    /// the ID of the folder that has the name now.
+    pub fn rename_folder(
+        &self,
+        id: String,
+        name: String,
+        now_ms: i64,
+    ) -> Result<String, OrielError> {
+        self.run(|it| it.rename_folder(&id, &name, now_ms))
+    }
+
+    /// The items in it stay, without a folder.
+    pub fn delete_folder(&self, id: String, now_ms: i64) -> Result<(), OrielError> {
+        self.run(|it| it.delete_folder(&id, now_ms))
+    }
+
+    /// If there is a tag with that name already, the two become one. Returns
+    /// the name that it has now.
+    pub fn rename_tag(&self, tag: String, name: String, now_ms: i64) -> Result<String, OrielError> {
+        self.run(|it| it.rename_tag(&tag, &name, now_ms))
+    }
+
+    /// Takes a tag from every item. Returns how many had it.
+    pub fn delete_tag(&self, tag: String, now_ms: i64) -> Result<u32, OrielError> {
+        self.run(|it| it.delete_tag(&tag, now_ms)).map(count)
     }
 
     /// `allowed` are the credentials that the site accepts, or empty for any
