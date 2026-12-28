@@ -226,31 +226,74 @@ impl Vault {
     }
 
     /// Read `(username, secret, ssh_private_key)` directly inside Rust without
-    /// crossing the FFI boundary.
+    /// crossing the FFI boundary. Supports Login, API Key (1-part or 2-part),
+    /// and SSH Key items.
     pub(crate) fn read_agent_secret_material(
         &self,
         item_id: &str,
     ) -> Result<AgentSecretMaterial, OrielError> {
         self.run(|vault| {
-            let username = vault
-                .field(item_id, "username", true)
-                .ok()
-                .map(Zeroizing::new);
-            let secret = vault
-                .field(item_id, "password", true)
-                .or_else(|_| vault.field(item_id, "token", true))
-                .or_else(|_| vault.field(item_id, "secret", true))
-                .or_else(|_| vault.field(item_id, "key", true))
-                .map(Zeroizing::new)?;
+            let non_empty = |s: String| (!s.is_empty()).then(|| Zeroizing::new(s));
+
             let ssh_private_key = vault
-                .field(item_id, "private_key", true)
+                .field(item_id, "/data/ssh_key/private_key", true)
                 .ok()
-                .map(Zeroizing::new);
-            Ok::<_, oriel_client::VaultError>(AgentSecretMaterial {
-                username,
-                secret,
-                ssh_private_key,
-            })
+                .and_then(non_empty);
+
+            // 1. Standard Login item (`username` + `password`).
+            if let Some(password) = vault
+                .field(item_id, "password", true)
+                .ok()
+                .and_then(non_empty)
+            {
+                let username = vault
+                    .field(item_id, "username", true)
+                    .ok()
+                    .and_then(non_empty);
+                return Ok::<_, oriel_client::VaultError>(AgentSecretMaterial {
+                    username,
+                    secret: password,
+                    ssh_private_key,
+                });
+            }
+
+            // 2. API Key item (`/data/api_key/key` + optional `/data/api_key/secret`).
+            let api_key = vault
+                .field(item_id, "/data/api_key/key", true)
+                .ok()
+                .and_then(non_empty);
+            let api_secret = vault
+                .field(item_id, "/data/api_key/secret", true)
+                .ok()
+                .and_then(non_empty);
+            match (api_key, api_secret) {
+                (key, Some(secret)) => {
+                    return Ok(AgentSecretMaterial {
+                        username: key,
+                        secret,
+                        ssh_private_key,
+                    });
+                }
+                (Some(key), None) => {
+                    return Ok(AgentSecretMaterial {
+                        username: None,
+                        secret: key,
+                        ssh_private_key,
+                    });
+                }
+                (None, None) => {}
+            }
+
+            // 3. SSH Key item (private key only; HTTP secret stays empty).
+            if let Some(ssh_key) = ssh_private_key {
+                return Ok(AgentSecretMaterial {
+                    username: None,
+                    secret: Zeroizing::new(String::new()),
+                    ssh_private_key: Some(ssh_key),
+                });
+            }
+
+            Err(oriel_client::VaultError::NotFound)
         })
     }
 }
