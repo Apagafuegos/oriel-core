@@ -1233,6 +1233,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oriel-agent-proto"
+version = "0.8.0"
+dependencies = [
+ "oriel-domain",
+ "oriel-ipc-proto",
+ "postcard",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "oriel-client"
 version = "0.8.0"
 dependencies = [

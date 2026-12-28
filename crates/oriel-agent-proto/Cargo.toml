@@ -1,0 +1,16 @@
+[package]
+name = "oriel-agent-proto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+oriel-domain.workspace = true
+oriel-ipc-proto.workspace = true
+postcard.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

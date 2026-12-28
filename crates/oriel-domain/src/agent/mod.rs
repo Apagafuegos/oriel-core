@@ -1,10 +1,13 @@
 //! HMAC domain indexing (`hmac_domain_index`), canonical opaque secret handles
-//! (`pk_ref:<ulid>`), and hybrid-signed [`AgentGrant`] policy evaluation.
+//! (`pk_ref:<ulid>`), hybrid-signed [`AgentGrant`] policy evaluation (v2 with
+//! [`AccessLevel`] and [`SecretPlace`]), and strict HTTP/Git/GraphQL request
+//! classification.
 //!
 //! Replay and use-count checks MUST always key on [`AgentGrant::grant_id`],
 //! never on signature bytes (hybrid ML-DSA-65 signing is hedged, so one grant
 //! has many valid signatures).
 
+mod classify;
 #[cfg(test)]
 mod tests;
 
@@ -22,6 +25,9 @@ use url::Host;
 
 use crate::uri::{parse_uri, registrable_domain};
 
+pub use crate::services::SecretPlace;
+pub use classify::{AccessLevel, classify_http_request, is_method_override_header};
+
 /// Domain separation prefix for [`hmac_domain_index`].
 pub const DOMAIN_INDEX_PREFIX: &[u8] = b"pk-domain-index-v1:";
 
@@ -30,6 +36,9 @@ pub const SECRET_HANDLE_PREFIX: &str = "pk_ref:";
 
 /// Hybrid signature domain context for [`SignedAgentGrant`].
 pub const AGENT_GRANT_SIG_CONTEXT: &str = "pk-agent-grant-v1";
+
+/// Current canonical CBOR format version for [`AgentGrant`].
+pub const AGENT_GRANT_FORMAT_VERSION: u8 = 2;
 
 /// Crockford Base32 alphabet for 26-character ULIDs.
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -84,8 +93,6 @@ impl SecretHandle {
         if bytes.len() != 26 {
             return Err(HandleError::InvalidHandle);
         }
-        // First ULID character encodes the top 3 bits of the 48-bit timestamp,
-        // so it must be in `0..=7`.
         if !(b'0'..=b'7').contains(&bytes[0]) {
             return Err(HandleError::InvalidHandle);
         }
@@ -101,7 +108,6 @@ impl SecretHandle {
         let mut rand_bytes = [0u8; 10];
         fill_random(&mut rand_bytes).map_err(|_| HandleError::RngFailed)?;
 
-        // Pack 48-bit timestamp + 80-bit randomness into a 128-bit integer.
         let mut value: u128 = u128::from(unix_ms & 0x0000_FFFF_FFFF_FFFF) << 80;
         for (i, &b) in rand_bytes.iter().enumerate() {
             value |= u128::from(b) << (72 - i * 8);
@@ -144,35 +150,42 @@ impl From<SecretHandle> for String {
 }
 
 /// Operations an AI agent principal may be granted.
+///
+/// Wire ID `2` was previously `BlindExec` and is permanently retired.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentOp {
-    /// Domain-bound blind HTTP proxy request.
+    /// Domain-bound blind HTTP proxy request at the holder.
     HttpProxy,
-    /// Allowlisted blind subprocess execution.
-    BlindExec,
-    /// Extension-mediated blind browser fill (`agent/fill`).
+    /// Extension-mediated or CDP blind browser fill (`agent/fill`).
     BrowserFill,
     /// Blind secret generation inside the vault boundary.
     GenerateSecret,
+    /// Holder-side SSH authentication signing.
+    SshSign,
+    /// Holder-side burn-after-use short-lived token minting.
+    MintToken,
 }
 
 impl AgentOp {
     const fn wire_id(self) -> u8 {
         match self {
             Self::HttpProxy => 1,
-            Self::BlindExec => 2,
+            // 2 permanently retired (formerly BlindExec)
             Self::BrowserFill => 3,
             Self::GenerateSecret => 4,
+            Self::SshSign => 5,
+            Self::MintToken => 6,
         }
     }
 
     const fn from_wire_id(id: u8) -> Option<Self> {
         match id {
             1 => Some(Self::HttpProxy),
-            2 => Some(Self::BlindExec),
             3 => Some(Self::BrowserFill),
             4 => Some(Self::GenerateSecret),
+            5 => Some(Self::SshSign),
+            6 => Some(Self::MintToken),
             _ => None,
         }
     }
@@ -206,10 +219,17 @@ pub enum PolicyError {
     /// The requested target host is not permitted by `allowed_hosts`.
     #[error("domain not allowed by grant")]
     DomainNotAllowed,
+    /// The grant only authorizes `Read`, but the request requires `ReadWrite`.
+    #[error("access level insufficient for request")]
+    AccessLevelInsufficient,
+}
+
+fn default_secret_place() -> SecretPlace {
+    SecretPlace::Bearer
 }
 
 /// Scoped capability grant authorizing an agent principal to perform specific
-/// blind operations.
+/// blind operations at the holder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentGrant {
     /// Unique grant identifier. Replay and use-count tracking MUST key on this
@@ -233,10 +253,16 @@ pub struct AgentGrant {
     pub max_uses: Option<u32>,
     /// Whether interactive user presence (HITL approval) is required.
     pub require_user_presence: bool,
+    /// Access level permitted for requests (`Read` vs `ReadWrite`).
+    #[serde(default)]
+    pub access_level: AccessLevel,
+    /// Bound location where the secret may be placed in outbound requests.
+    #[serde(default = "default_secret_place")]
+    pub secret_place: SecretPlace,
 }
 
 impl AgentGrant {
-    /// Encode the grant into deterministic CBOR for hybrid signing/verification.
+    /// Encode the grant into deterministic v2 CBOR for hybrid signing/verification.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, PolicyError> {
         if self.grant_id.is_empty()
             || self.principal_id.is_empty()
@@ -244,10 +270,15 @@ impl AgentGrant {
         {
             return Err(PolicyError::InvalidGrant);
         }
-        let mut buf = Vec::with_capacity(256);
+        if let SecretPlace::Header(ref name) = self.secret_place
+            && name.trim().is_empty()
+        {
+            return Err(PolicyError::InvalidGrant);
+        }
+        let mut buf = Vec::with_capacity(288);
         let mut enc = Encoder::new(&mut buf);
-        enc.array(11)
-            .and_then(|e| e.u8(1)) // grant format version v1
+        enc.array(13)
+            .and_then(|e| e.u8(AGENT_GRANT_FORMAT_VERSION))
             .and_then(|e| e.str(&self.grant_id))
             .and_then(|e| e.str(&self.principal_id))
             .and_then(|e| {
@@ -285,6 +316,22 @@ impl AgentGrant {
                 None => e.null(),
             })
             .and_then(|e| e.bool(self.require_user_presence))
+            .and_then(|e| e.u8(self.access_level.wire_id()))
+            .and_then(|e| match &self.secret_place {
+                SecretPlace::Bearer => {
+                    e.array(1)?;
+                    e.u8(1)
+                }
+                SecretPlace::Basic => {
+                    e.array(1)?;
+                    e.u8(2)
+                }
+                SecretPlace::Header(name) => {
+                    e.array(2)?;
+                    e.u8(3)?;
+                    e.str(name)
+                }
+            })
             .map_err(|_| PolicyError::InvalidGrant)?;
         Ok(buf)
     }
@@ -307,7 +354,7 @@ impl AgentGrant {
     fn decode(bytes: &[u8]) -> Result<Self, minicbor::decode::Error> {
         let error = minicbor::decode::Error::message;
         let mut decoder = minicbor::Decoder::new(bytes);
-        if decoder.array()? != Some(11) || decoder.u8()? != 1 {
+        if decoder.array()? != Some(13) || decoder.u8()? != AGENT_GRANT_FORMAT_VERSION {
             return Err(error("unsupported grant"));
         }
         let grant_id = decoder.str()?.to_owned();
@@ -338,6 +385,18 @@ impl AgentGrant {
         } else {
             Some(decoder.u32()?)
         };
+        let require_user_presence = decoder.bool()?;
+        let access_level = AccessLevel::from_wire_id(decoder.u8()?)
+            .ok_or_else(|| error("unknown access level"))?;
+        let place_len = decoder
+            .array()?
+            .ok_or_else(|| error("invalid secret place"))?;
+        let secret_place = match (place_len, decoder.u8()?) {
+            (1, 1) => SecretPlace::Bearer,
+            (1, 2) => SecretPlace::Basic,
+            (2, 3) => SecretPlace::Header(decoder.str()?.to_owned()),
+            _ => return Err(error("unknown secret place")),
+        };
         Ok(Self {
             grant_id,
             principal_id,
@@ -348,7 +407,9 @@ impl AgentGrant {
             issued_at_unix,
             expires_at_unix,
             max_uses,
-            require_user_presence: decoder.bool()?,
+            require_user_presence,
+            access_level,
+            secret_place,
         })
     }
 }
@@ -385,6 +446,8 @@ pub struct GrantRequest<'a> {
     pub item_tags: &'a [&'a str],
     /// Optional target host (e.g. `"api.example.com"` or full URL).
     pub target_host: Option<&'a str>,
+    /// Required access level for this request (defaults to unchecked when `None`).
+    pub required_access: Option<AccessLevel>,
 }
 
 /// Verify a [`SignedAgentGrant`]'s hybrid signature and evaluate all policy
@@ -419,9 +482,12 @@ pub fn verify_agent_grant<'a>(
     if !grant.allowed_ops.contains(&request.op) {
         return Err(PolicyError::OperationNotAllowed);
     }
+    if let Some(required) = request.required_access
+        && !grant.access_level.allows(required)
+    {
+        return Err(PolicyError::AccessLevelInsufficient);
+    }
 
-    // Item scope check: when a specific item is requested, it must match
-    // either `grant.item_ids` or at least one tag in `grant.tags`.
     if let Some(item_id) = request.item_id {
         let id_ok = grant.item_ids.iter().any(|id| id == item_id);
         let tag_ok = request
@@ -433,7 +499,6 @@ pub fn verify_agent_grant<'a>(
         }
     }
 
-    // Target host check.
     if let Some(target) = request.target_host {
         let target_host = normalize_host(target).ok_or(PolicyError::DomainNotAllowed)?;
         let allowed = grant
@@ -460,7 +525,6 @@ fn normalize_host(raw: &str) -> Option<String> {
 fn host_matches_pattern(target_host: &str, pattern: &str) -> bool {
     let trimmed = pattern.trim().to_ascii_lowercase();
     if let Some(suffix) = trimmed.strip_prefix("*.") {
-        // Never allow wildcarding a public suffix (e.g. `*.com`, `*.co.uk`, `*.github.io`).
         let Some(normalized_suffix) = normalize_host(suffix) else {
             return false;
         };

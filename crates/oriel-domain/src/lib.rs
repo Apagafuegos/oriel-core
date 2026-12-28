@@ -10,6 +10,7 @@ pub mod agent;
 pub mod generator;
 pub mod import;
 pub mod models;
+pub mod services;
 pub mod strength;
 pub mod totp;
 pub mod uri;

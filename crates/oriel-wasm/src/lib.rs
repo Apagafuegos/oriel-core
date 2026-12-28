@@ -559,6 +559,7 @@ pub fn wasm_verify_agent_grant(
         item_id: item_id.as_deref(),
         item_tags: &tags,
         target_host: target_host.as_deref(),
+        required_access: None,
     };
     let verified = verify_agent_grant(&signed, &key, now_unix, &request, prior_uses)
         .map_err(|e| js_err(&e.to_string()))?;
