@@ -1,6 +1,8 @@
 use std::sync::Mutex;
 
 use oriel_client::LocalVault;
+use oriel_crypto::{HybridSignature, HybridSigningKey};
+use oriel_domain::agent::{AGENT_GRANT_SIG_CONTEXT, AgentGrant};
 use zeroize::Zeroizing;
 
 use crate::{ApiRequest, OrielError, TotpCode, VaultKey, locked, text};
@@ -235,15 +237,96 @@ impl Import {
 /// The open vault of this device. Everything fails with `Locked` after
 /// [`Vault::lock`].
 #[derive(uniffi::Object)]
-pub struct Vault(Mutex<Option<LocalVault>>);
+pub struct Vault {
+    inner: Mutex<Option<LocalVault>>,
+    signing_key: Mutex<Option<HybridSigningKey>>,
+}
+
+pub(crate) struct AgentSecretMaterial {
+    pub username: Option<Zeroizing<String>>,
+    pub secret: Zeroizing<String>,
+    pub ssh_private_key: Option<Zeroizing<String>>,
+}
 
 impl Vault {
-    fn run<R, E: Into<OrielError>>(
+    pub(crate) fn run<R, E: Into<OrielError>>(
         &self,
         run: impl FnOnce(&mut LocalVault) -> Result<R, E>,
     ) -> Result<R, OrielError> {
-        let mut vault = locked(&self.0)?;
+        let mut vault = locked(&self.inner)?;
         run(vault.as_mut().ok_or(OrielError::Locked)?).map_err(Into::into)
+    }
+
+    /// Read `(username, secret, ssh_private_key)` directly inside Rust without
+    /// crossing the FFI boundary. Supports Login, API Key (1-part or 2-part),
+    /// and SSH Key items.
+    pub(crate) fn read_agent_secret_material(
+        &self,
+        item_id: &str,
+    ) -> Result<AgentSecretMaterial, OrielError> {
+        self.run(|vault| {
+            let non_empty = |s: String| (!s.is_empty()).then(|| Zeroizing::new(s));
+
+            let ssh_private_key = vault
+                .field(item_id, "/data/ssh_key/private_key", true)
+                .ok()
+                .and_then(non_empty);
+
+            // 1. Standard Login item (`username` + `password`).
+            if let Some(password) = vault
+                .field(item_id, "password", true)
+                .ok()
+                .and_then(non_empty)
+            {
+                let username = vault
+                    .field(item_id, "username", true)
+                    .ok()
+                    .and_then(non_empty);
+                return Ok::<_, oriel_client::VaultError>(AgentSecretMaterial {
+                    username,
+                    secret: password,
+                    ssh_private_key,
+                });
+            }
+
+            // 2. API Key item (`/data/api_key/key` + optional `/data/api_key/secret`).
+            let api_key = vault
+                .field(item_id, "/data/api_key/key", true)
+                .ok()
+                .and_then(non_empty);
+            let api_secret = vault
+                .field(item_id, "/data/api_key/secret", true)
+                .ok()
+                .and_then(non_empty);
+            match (api_key, api_secret) {
+                (key, Some(secret)) => {
+                    return Ok(AgentSecretMaterial {
+                        username: key,
+                        secret,
+                        ssh_private_key,
+                    });
+                }
+                (Some(key), None) => {
+                    return Ok(AgentSecretMaterial {
+                        username: None,
+                        secret: key,
+                        ssh_private_key,
+                    });
+                }
+                (None, None) => {}
+            }
+
+            // 3. SSH Key item (private key only; HTTP secret stays empty).
+            if let Some(ssh_key) = ssh_private_key {
+                return Ok(AgentSecretMaterial {
+                    username: None,
+                    secret: Zeroizing::new(String::new()),
+                    ssh_private_key: Some(ssh_key),
+                });
+            }
+
+            Err(oriel_client::VaultError::NotFound)
+        })
     }
 }
 
@@ -254,18 +337,90 @@ impl Vault {
     #[uniffi::constructor]
     pub fn open(key: &VaultKey, user_id: String, path: String) -> Result<Self, OrielError> {
         let vault = LocalVault::open(key.take()?, &user_id, path)?;
-        Ok(Self(Mutex::new(Some(vault))))
+        Ok(Self {
+            inner: Mutex::new(Some(vault)),
+            signing_key: Mutex::new(None),
+        })
     }
 
-    /// Closes the vault and wipes its keys.
+    /// Closes the vault and wipes its keys (including any loaded account signing key).
     pub fn lock(&self) {
         // Also after a panic somewhere else.
-        let mut vault = self.0.lock().unwrap_or_else(|it| it.into_inner());
+        let mut vault = self.inner.lock().unwrap_or_else(|it| it.into_inner());
         *vault = None;
+        let mut sk = self.signing_key.lock().unwrap_or_else(|it| it.into_inner());
+        *sk = None;
     }
 
     pub fn is_locked(&self) -> bool {
-        self.0.lock().map_or(true, |it| it.is_none())
+        self.inner.lock().map_or(true, |it| it.is_none())
+    }
+
+    /// Unseal the account's hybrid signing key (`Ed25519 + ML-DSA-65`) from
+    /// `/api/v1/account`'s `wrapped_keypair` bytes. Kept strictly in Rust memory
+    /// and zeroized on [`Vault::lock`].
+    pub fn load_signing_key(
+        &self,
+        wrapped_keypair: Vec<u8>,
+        account_email: String,
+    ) -> Result<(), OrielError> {
+        let pair = self.run(|it| {
+            it.session()
+                .open_keypair(&wrapped_keypair, &account_email)
+                .map_err(|_| OrielError::Malformed)
+        })?;
+        let (_, signing) = pair.into_parts();
+        let mut slot = locked(&self.signing_key)?;
+        *slot = Some(signing);
+        Ok(())
+    }
+
+    /// Hybrid-sign canonical v2 [`AgentGrant`] CBOR bytes with the account's
+    /// signing key. Strictly parses the CBOR first so arbitrary bytes cannot be
+    /// signed under `AGENT_GRANT_SIG_CONTEXT`.
+    pub fn sign_agent_grant(&self, grant_cbor: Vec<u8>) -> Result<Vec<u8>, OrielError> {
+        // Ensure vault is still unlocked.
+        if self.is_locked() {
+            return Err(OrielError::Locked);
+        }
+        let parsed =
+            AgentGrant::from_canonical_bytes(&grant_cbor).map_err(|_| OrielError::Malformed)?;
+        let canonical = parsed
+            .canonical_bytes()
+            .map_err(|_| OrielError::Malformed)?;
+        if canonical != grant_cbor {
+            return Err(OrielError::Malformed);
+        }
+        let slot = locked(&self.signing_key)?;
+        let sk = slot.as_ref().ok_or(OrielError::Locked)?;
+        let sig = sk
+            .sign(AGENT_GRANT_SIG_CONTEXT, &canonical)
+            .map_err(|_| OrielError::Malformed)?;
+        Ok(sig.to_bytes().to_vec())
+    }
+
+    /// Verify a hybrid signature over canonical v2 [`AgentGrant`] CBOR bytes
+    /// using the account's loaded verifying key.
+    pub fn verify_agent_grant(
+        &self,
+        grant_cbor: Vec<u8>,
+        signature: Vec<u8>,
+    ) -> Result<bool, OrielError> {
+        if self.is_locked() {
+            return Err(OrielError::Locked);
+        }
+        let parsed =
+            AgentGrant::from_canonical_bytes(&grant_cbor).map_err(|_| OrielError::Malformed)?;
+        let canonical = parsed
+            .canonical_bytes()
+            .map_err(|_| OrielError::Malformed)?;
+        let sig = HybridSignature::from_bytes(&signature).map_err(|_| OrielError::Malformed)?;
+        let slot = locked(&self.signing_key)?;
+        let sk = slot.as_ref().ok_or(OrielError::Locked)?;
+        Ok(sk
+            .verifying_key()
+            .verify(AGENT_GRANT_SIG_CONTEXT, &canonical, &sig)
+            .is_ok())
     }
 
     /// The key of the vault. Wrap it with a key of the hardware at once, and

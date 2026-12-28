@@ -151,4 +151,20 @@ impl Session {
             .map(|wrapped| wrapped.to_bytes())
             .map_err(|_| SessionError::new("failed to wrap the key pair"))
     }
+
+    /// Open a sealed account hybrid key pair from `/api/v1/account`'s `wrapped_keypair`.
+    pub fn open_keypair(
+        &self,
+        wrapped_keypair: &[u8],
+        account_id: &str,
+    ) -> Result<UserHybridKeypair, SessionError> {
+        let envelope = oriel_crypto::CipherEnvelope::from_bytes(wrapped_keypair)
+            .map_err(|_| SessionError::new("invalid wrapped key pair"))?;
+        UserHybridKeypair::open(
+            &envelope,
+            self.subkeys.hybrid_keypair_wrap_key(),
+            account_id,
+        )
+        .map_err(|_| SessionError::new("failed to open the key pair"))
+    }
 }

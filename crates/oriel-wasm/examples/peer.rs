@@ -11,7 +11,7 @@ use oriel_crypto::{
     HybridSigningKey, OpaqueServerRecord, OpaqueServerSetup, ServerLoginStarted, SessionMetadata,
     UserKey,
 };
-use oriel_domain::agent::{AgentGrant, AgentOp, SignedAgentGrant};
+use oriel_domain::agent::{AccessLevel, AgentGrant, AgentOp, SecretPlace, SignedAgentGrant};
 use oriel_ipc_proto::{
     BridgeIdentity, NoiseTransport, ResponderState, responder_finish, responder_step,
     seal_unlock_session,
@@ -102,6 +102,8 @@ fn main() {
                     expires_at_unix: 200,
                     max_uses: Some(1),
                     require_user_presence: true,
+                    access_level: AccessLevel::Read,
+                    secret_place: SecretPlace::Bearer,
                 };
                 let signed = SignedAgentGrant::sign(grant, &key).unwrap();
                 vec![

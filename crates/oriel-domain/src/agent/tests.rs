@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
-//! Tests for `hmac_domain_index`, `SecretHandle`, and hybrid-signed
-//! `AgentGrant` policy evaluation.
+//! Tests for `hmac_domain_index`, `SecretHandle`, hybrid-signed v2
+//! `AgentGrant` policy evaluation, and strict HTTP/Git/GraphQL classification.
 
 use oriel_crypto::{HybridSigningKey, UserKey};
 
@@ -22,6 +22,8 @@ fn sample_grant() -> AgentGrant {
         expires_at_unix: 1_700_003_600,
         max_uses: Some(3),
         require_user_presence: false,
+        access_level: AccessLevel::Read,
+        secret_place: SecretPlace::Bearer,
     }
 }
 
@@ -37,12 +39,10 @@ fn hmac_domain_index_normalizes_etld1_and_isolates_private_psl() {
     assert_eq!(a, b);
     assert_eq!(b, c);
 
-    // Private PSL domains (`github.io`) must not collide across tenants.
     let alice = hmac_domain_index(key, "https://alice.github.io").unwrap();
     let bob = hmac_domain_index(key, "https://bob.github.io").unwrap();
     assert_ne!(alice, bob);
 
-    // Public suffixes and IP literals return None.
     assert!(hmac_domain_index(key, "https://co.uk").is_none());
     assert!(hmac_domain_index(key, "https://127.0.0.1").is_none());
     assert!(hmac_domain_index(key, "http://localhost:8080").is_some());
@@ -62,8 +62,8 @@ fn secret_handle_generate_parse_and_reject_invalid() {
         "pk_ref:",
         "pk_ref:short",
         "other:01ARZ3NDEKTSV4RRFFQ69G5FAV",
-        "pk_ref:81ARZ3NDEKTSV4RRFFQ69G5FAV", // first char > '7'
-        "pk_ref:01ARZ3NDEKTSV4RRFFQ69G5FIL", // 'I' and 'L' excluded from Crockford Base32
+        "pk_ref:81ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "pk_ref:01ARZ3NDEKTSV4RRFFQ69G5FIL",
     ] {
         assert_eq!(
             SecretHandle::parse(bad).unwrap_err(),
@@ -85,6 +85,7 @@ fn signed_agent_grant_verifies_and_enforces_all_policy_checks() {
         item_id: Some("item-1"),
         item_tags: &[],
         target_host: Some("https://api.example.com/v1/items"),
+        required_access: Some(AccessLevel::Read),
     };
     assert_eq!(
         verify_agent_grant(&signed, &vk, 1_700_001_000, &ok_req, 0)
@@ -93,12 +94,23 @@ fn signed_agent_grant_verifies_and_enforces_all_policy_checks() {
         "grant-01JABCDE"
     );
 
+    // Read-only grant refuses ReadWrite request.
+    let write_req = GrantRequest {
+        required_access: Some(AccessLevel::ReadWrite),
+        ..ok_req.clone()
+    };
+    assert_eq!(
+        verify_agent_grant(&signed, &vk, 1_700_001_000, &write_req, 0).unwrap_err(),
+        PolicyError::AccessLevelInsufficient
+    );
+
     // Tag-scoped item and wildcard subdomain host.
     let tag_req = GrantRequest {
         op: AgentOp::BrowserFill,
         item_id: Some("item-99"),
         item_tags: &["staging"],
         target_host: Some("db.internal.example.org"),
+        required_access: None,
     };
     assert!(verify_agent_grant(&signed, &vk, 1_700_001_000, &tag_req, 2).is_ok());
 
@@ -112,7 +124,7 @@ fn signed_agent_grant_verifies_and_enforces_all_policy_checks() {
         PolicyError::GrantNotYetValid
     );
 
-    // Max uses exceeded (keyed on grant_id, not signature bytes).
+    // Max uses exceeded.
     assert_eq!(
         verify_agent_grant(&signed, &vk, 1_700_001_000, &ok_req, 3).unwrap_err(),
         PolicyError::MaxUsesExceeded
@@ -120,7 +132,7 @@ fn signed_agent_grant_verifies_and_enforces_all_policy_checks() {
 
     // Operation, item, and domain denials.
     let bad_op = GrantRequest {
-        op: AgentOp::BlindExec,
+        op: AgentOp::SshSign,
         ..ok_req.clone()
     };
     assert_eq!(
@@ -170,6 +182,7 @@ fn public_suffix_wildcard_in_grant_is_never_honored() {
             item_id: Some("item-1"),
             item_tags: &[],
             target_host: Some(host),
+            required_access: Some(AccessLevel::Read),
         };
         assert_eq!(
             verify_agent_grant(&signed, &vk, 1_700_001_000, &req, 0).unwrap_err(),
@@ -180,10 +193,20 @@ fn public_suffix_wildcard_in_grant_is_never_honored() {
 }
 
 #[test]
-fn grants_are_decoded_only_from_their_one_encoding() {
+fn grants_v2_are_decoded_only_from_their_one_encoding() {
     let mut grant = sample_grant();
-    for max_uses in [None, Some(3)] {
+    for (max_uses, access, place) in [
+        (None, AccessLevel::Read, SecretPlace::Bearer),
+        (Some(3), AccessLevel::ReadWrite, SecretPlace::Basic),
+        (
+            Some(1),
+            AccessLevel::Read,
+            SecretPlace::Header("x-api-key".to_owned()),
+        ),
+    ] {
         grant.max_uses = max_uses;
+        grant.access_level = access;
+        grant.secret_place = place;
         let bytes = grant.canonical_bytes().unwrap();
         assert_eq!(AgentGrant::from_canonical_bytes(&bytes).unwrap(), grant);
         let trailing = [bytes.as_slice(), &[0]].concat();
@@ -191,9 +214,132 @@ fn grants_are_decoded_only_from_their_one_encoding() {
         for length in 0..bytes.len() {
             assert!(AgentGrant::from_canonical_bytes(&bytes[..length]).is_err());
         }
-        // The version as two bytes means the same, but was not signed.
+        // Version byte widened to 2-byte CBOR integer must be rejected.
         let mut wide = bytes.clone();
-        wide.splice(1..2, [0x18, 0x01]);
+        wide.splice(1..2, [0x18, 0x02]);
         assert!(AgentGrant::from_canonical_bytes(&wide).is_err());
     }
+}
+
+#[test]
+fn http_classifier_handles_methods_git_and_graphql_adversarial_cases() {
+    // Plain read methods.
+    for m in ["GET", "HEAD", "OPTIONS", "get"] {
+        assert_eq!(
+            classify_http_request(m, "/repos/a/b", None, None, Some("/graphql")),
+            AccessLevel::Read
+        );
+    }
+    // Mutating methods.
+    for m in ["POST", "PUT", "PATCH", "DELETE"] {
+        assert_eq!(
+            classify_http_request(m, "/repos/a/b", None, None, Some("/graphql")),
+            AccessLevel::ReadWrite
+        );
+    }
+
+    // Method override header detection.
+    assert!(is_method_override_header("X-HTTP-Method-Override"));
+    assert!(is_method_override_header("x-http-method"));
+    assert!(is_method_override_header("X-Method-Override"));
+    assert!(!is_method_override_header("X-GitHub-Api-Version"));
+
+    // Git upload-pack read vs receive-pack write.
+    assert_eq!(
+        classify_http_request(
+            "POST",
+            "/owner/repo.git/git-upload-pack",
+            Some("application/x-git-upload-pack-request"),
+            Some(b"0032want ..."),
+            Some("/graphql"),
+        ),
+        AccessLevel::Read
+    );
+    assert_eq!(
+        classify_http_request(
+            "POST",
+            "/owner/repo.git/git-upload-pack",
+            Some("application/json"),
+            Some(b"{}"),
+            Some("/graphql"),
+        ),
+        AccessLevel::ReadWrite
+    );
+    assert_eq!(
+        classify_http_request(
+            "POST",
+            "/owner/repo.git/git-receive-pack",
+            Some("application/x-git-receive-pack-request"),
+            Some(b"0032..."),
+            Some("/graphql"),
+        ),
+        AccessLevel::ReadWrite
+    );
+
+    // Valid GraphQL queries (named, anonymous, shorthand, with fragments & comments & string containing "mutation").
+    for body in [
+        r#"{"query":"query ListPrs($n: Int) { repository(owner:\"a\", name:\"b\") { pullRequests(first:$n) { nodes { title } } } }","variables":{"n":10},"operationName":"ListPrs"}"#,
+        r#"{"query":"{ viewer { login } }"}"#,
+        r##"{"query":"# comment\nquery Q { a(msg: \"mutation { hack }\") ...F } fragment F on Root { id }"}"##,
+    ] {
+        assert_eq!(
+            classify_http_request(
+                "POST",
+                "/graphql",
+                Some("application/json; charset=utf-8"),
+                Some(body.as_bytes()),
+                Some("/graphql"),
+            ),
+            AccessLevel::Read,
+            "expected Read for {body}"
+        );
+    }
+
+    // Adversarial / non-read GraphQL cases MUST all classify as ReadWrite!
+    let hostile_bodies = [
+        // Mutation
+        r#"{"query":"mutation { deleteRepository(input:{repositoryId:\"1\"}) { clientMutationId } }"}"#,
+        // Subscription
+        r#"{"query":"subscription { onEvent { id } }"}"#,
+        // Mixed operations (even when operationName selects the query!)
+        r#"{"query":"query A { viewer { login } } mutation B { deleteRepo }","operationName":"A"}"#,
+        // Batch array
+        r#"[{"query":"query { viewer { login } }"}]"#,
+        // Extra REST smuggling key
+        r#"{"query":"query { a }","public":true}"#,
+        // Extensions (persistedQuery smuggling)
+        r#"{"query":"query { a }","extensions":{"persistedQuery":{"version":1}}}"#,
+        // Shorthand combined with another operation
+        r#"{"query":"{ a } query B { b }"}"#,
+        // Unparseable / unclosed string / unbalanced braces / empty
+        r#"{"query":"query { a \"unclosed }"}"#,
+        r#"{"query":"query { a {"}"#,
+        r#"{"query":""}"#,
+        r#"not valid json"#,
+    ];
+    for body in hostile_bodies {
+        assert_eq!(
+            classify_http_request(
+                "POST",
+                "/graphql",
+                Some("application/json"),
+                Some(body.as_bytes()),
+                Some("/graphql"),
+            ),
+            AccessLevel::ReadWrite,
+            "expected ReadWrite for {body}"
+        );
+    }
+
+    // REST write smuggling disguised as GraphQL sent to `/gists` MUST be ReadWrite!
+    assert_eq!(
+        classify_http_request(
+            "POST",
+            "/gists",
+            Some("application/json"),
+            Some(br#"{"query":"query { a }"}"#),
+            Some("/graphql"),
+        ),
+        AccessLevel::ReadWrite
+    );
 }
