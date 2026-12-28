@@ -109,10 +109,12 @@ impl PlaceholderRegistry {
             .collect()
     }
 
-    /// Immediately drop & zeroize every placeholder bound to `run_id`.
-    pub fn end_run(&mut self, run_id: RunId) -> usize {
+    /// Immediately drop & zeroize every placeholder bound to `(machine_id, run_id)`.
+    /// Scoped strictly to `machine_id` so one paired machine can never terminate another's run.
+    pub fn end_run(&mut self, machine_id: &str, run_id: RunId) -> usize {
         let before = self.by_placeholder.len();
-        self.by_placeholder.retain(|_, v| v.run_id != run_id);
+        self.by_placeholder
+            .retain(|_, v| !(v.machine_id == machine_id && v.run_id == run_id));
         before - self.by_placeholder.len()
     }
 

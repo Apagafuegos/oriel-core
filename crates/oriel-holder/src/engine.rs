@@ -173,26 +173,24 @@ impl HolderEngine {
         let bound = &entry.bound;
         let handle = Some(bound.handle.clone());
 
-        // 1. Verify checked host against the login's pinned hosts (NEVER agent-supplied).
-        if !bound
-            .hosts
-            .iter()
-            .any(|allowed| host_matches(&checked_host, allowed))
-        {
-            return Err(HolderError::Refused {
-                refusal: Refusal::HostNotAllowed {
-                    host: checked_host.clone(),
-                },
-                audit: make_audit(handle, "host_not_allowed", 0),
-            });
-        }
-
-        // 2. Verify port == allowed_port (443 by default).
-        if head.port != bound.allowed_port {
-            return Err(HolderError::Refused {
-                refusal: Refusal::PortNotAllowed { port: head.port },
-                audit: make_audit(handle, "port_not_allowed", 0),
-            });
+        // 1 & 2. Verify checked `(host, port)` against the login's pinned hosts
+        // (supporting both `"host"` using `allowed_port`/443 and per-host `"host:port"`).
+        match check_host_and_port(&checked_host, head.port, &bound.hosts, bound.allowed_port) {
+            HostPortCheck::Allowed => {}
+            HostPortCheck::HostNotAllowed => {
+                return Err(HolderError::Refused {
+                    refusal: Refusal::HostNotAllowed {
+                        host: checked_host.clone(),
+                    },
+                    audit: make_audit(handle, "host_not_allowed", 0),
+                });
+            }
+            HostPortCheck::PortNotAllowed => {
+                return Err(HolderError::Refused {
+                    refusal: Refusal::PortNotAllowed { port: head.port },
+                    audit: make_audit(handle, "port_not_allowed", 0),
+                });
+            }
         }
 
         // 3. Classify request access level (`Read` vs `ReadWrite`).
@@ -468,6 +466,45 @@ fn is_forbidden_request_header(name: &str) -> bool {
         || lower == "accept-encoding"
         || lower.starts_with("proxy-")
         || is_method_override_header(&lower)
+}
+
+enum HostPortCheck {
+    Allowed,
+    HostNotAllowed,
+    PortNotAllowed,
+}
+
+fn check_host_and_port(
+    checked_host: &str,
+    port: u16,
+    allowed_entries: &[String],
+    default_port: u16,
+) -> HostPortCheck {
+    let mut host_matched_wrong_port = false;
+    for entry in allowed_entries {
+        let trimmed = entry.trim();
+        let (pattern_host, entry_port) = match trimmed.rsplit_once(':') {
+            Some((h, p)) if !h.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => {
+                if let Ok(parsed) = p.parse::<u16>() {
+                    (h, parsed)
+                } else {
+                    (trimmed, default_port)
+                }
+            }
+            _ => (trimmed, default_port),
+        };
+        if host_matches(checked_host, pattern_host) {
+            if port == entry_port {
+                return HostPortCheck::Allowed;
+            }
+            host_matched_wrong_port = true;
+        }
+    }
+    if host_matched_wrong_port {
+        HostPortCheck::PortNotAllowed
+    } else {
+        HostPortCheck::HostNotAllowed
+    }
 }
 
 fn host_matches(checked_host: &str, pattern: &str) -> bool {

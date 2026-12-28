@@ -203,6 +203,7 @@ mod tests {
         assert_eq!(
             encode_to_holder(&ToHolder::Ask {
                 id: 2,
+                run: Some([1; 16]),
                 wants: vec![Want {
                     handle: handle.clone(),
                     access: AccessLevel::Read,

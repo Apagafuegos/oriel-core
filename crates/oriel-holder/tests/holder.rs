@@ -108,8 +108,12 @@ async fn placeholder_bound_to_machine_run_and_ends_on_stop() {
     assert!(reg.lookup(&ph, "machine-b", run, 1_700_000_000).is_none());
     assert!(reg.lookup(&ph, "machine-a", [8u8; 16], 1_700_000_000).is_none());
 
-    // Ending run makes placeholder worthless immediately.
-    assert_eq!(reg.end_run(run), 1);
+    // Ending run for a different machine MUST NOT affect machine-a!
+    assert_eq!(reg.end_run("machine-b", run), 0);
+    assert!(reg.lookup(&ph, "machine-a", run, 1_700_000_000).is_some());
+
+    // Ending run for machine-a makes placeholder worthless immediately.
+    assert_eq!(reg.end_run("machine-a", run), 1);
     assert!(reg.lookup(&ph, "machine-a", run, 1_700_000_000).is_none());
 }
 

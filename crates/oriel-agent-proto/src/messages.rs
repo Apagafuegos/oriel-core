@@ -136,6 +136,7 @@ pub enum ToHolder {
     },
     Ask {
         id: u64,
+        run: Option<RunId>,
         wants: Vec<Want>,
         reason: String,
     },

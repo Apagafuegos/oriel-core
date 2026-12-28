@@ -57,6 +57,7 @@ pub enum MintProviderConfig {
 }
 
 struct ActiveMintedToken {
+    machine_id: String,
     run_id: RunId,
     revoke_url: Option<String>,
     token: Zeroizing<String>,
@@ -203,6 +204,7 @@ impl TokenMinter {
             };
 
         let expires_at_unix = req.now_unix.saturating_add(ttl_secs);
+        let machine_id_for_mint = req.machine_id.clone();
         let placeholder = registry
             .issue(
                 req.machine_id,
@@ -227,6 +229,7 @@ impl TokenMinter {
         self.active.insert(
             placeholder.clone(),
             ActiveMintedToken {
+                machine_id: machine_id_for_mint,
                 run_id: req.run_id,
                 revoke_url,
                 token: minted_token,
@@ -237,13 +240,18 @@ impl TokenMinter {
         Ok((placeholder, expires_at_unix))
     }
 
-    /// Revoke all minted tokens for `run_id` at their providers and wipe them from memory.
-    pub async fn revoke_run(&mut self, registry: &mut PlaceholderRegistry, run_id: RunId) -> usize {
-        registry.end_run(run_id);
+    /// Revoke all minted tokens for `(machine_id, run_id)` at their providers and wipe them from memory.
+    pub async fn revoke_run(
+        &mut self,
+        registry: &mut PlaceholderRegistry,
+        machine_id: &str,
+        run_id: RunId,
+    ) -> usize {
+        registry.end_run(machine_id, run_id);
         let to_revoke: Vec<String> = self
             .active
             .iter()
-            .filter(|(_, t)| t.run_id == run_id)
+            .filter(|(_, t)| t.machine_id == machine_id && t.run_id == run_id)
             .map(|(k, _)| k.clone())
             .collect();
 
@@ -372,7 +380,7 @@ mod tests {
         assert!(reg.lookup(&ph, "vps-1", run, 1_700_000_010).is_some());
 
         // Ending the run revokes the token at GitHub and wipes the placeholder!
-        let count = minter.revoke_run(&mut reg, run).await;
+        let count = minter.revoke_run(&mut reg, "vps-1", run).await;
         assert_eq!(count, 1);
         assert_eq!(revocations.load(Ordering::SeqCst), 1);
         assert!(reg.lookup(&ph, "vps-1", run, 1_700_000_010).is_none());
