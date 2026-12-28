@@ -5,7 +5,9 @@
 use std::collections::HashSet;
 
 use oriel_domain::models::{ItemData, UnixMillis, VaultItem};
-use oriel_store::{Answered, Change, QueuedWrite, StoreError, StoredFolder, StoredItem};
+use oriel_store::{
+    Answered, Change, QueuedFolder, QueuedWrite, StoreError, StoredFolder, StoredItem,
+};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -75,6 +77,18 @@ struct FolderAnswer {
     deleted_at: Option<i64>,
     updated_at: i64,
 }
+impl From<FolderAnswer> for StoredFolder {
+    fn from(it: FolderAnswer) -> Self {
+        Self {
+            folder_id: it.id.to_ascii_lowercase(),
+            ciphertext: it.envelope,
+            revision: it.revision_id,
+            schema_version: it.schema_version,
+            deleted_at: it.deleted_at,
+            updated_at: it.updated_at,
+        }
+    }
+}
 #[derive(Deserialize)]
 struct Page {
     items: Vec<ItemAnswer>,
@@ -94,6 +108,11 @@ struct Conflict {
     current_envelope: Vec<u8>,
 }
 
+enum Sent {
+    Item(QueuedWrite),
+    Folder(QueuedFolder),
+}
+
 enum Phase {
     Push,
     Pull { since: u64 },
@@ -104,7 +123,7 @@ enum Phase {
 /// The vault may change between any two steps.
 pub struct Sync {
     phase: Phase,
-    sent: Option<QueuedWrite>,
+    sent: Option<Sent>,
     /// Stay queued until the next sync, so that no answer can keep us busy
     /// forever.
     settled: HashSet<String>,
@@ -147,10 +166,17 @@ impl Sync {
     /// The next request, or `None` at the end.
     pub fn next(&mut self, vault: &LocalVault) -> Result<Option<ApiRequest>, SyncError> {
         if let Phase::Push = self.phase {
+            // The server refuses an item in a folder that it does not know.
+            let mut folders = vault.store.folder_queue()?.into_iter();
+            if let Some(write) = folders.find(|it| !self.settled.contains(&it.folder_id)) {
+                let request = folder_request_of(&write);
+                self.sent = Some(Sent::Folder(write));
+                return Ok(Some(request));
+            }
             let mut queue = vault.store.queue()?.into_iter();
             if let Some(write) = queue.find(|it| !self.settled.contains(&it.item_id)) {
                 let request = request_of(&write);
-                self.sent = Some(write);
+                self.sent = Some(Sent::Item(write));
                 return Ok(Some(request));
             }
             self.phase = Phase::Pull {
@@ -175,8 +201,12 @@ impl Sync {
         body: &str,
         now_ms: i64,
     ) -> Result<(), SyncError> {
-        if let Some(write) = self.sent.take() {
-            return self.pushed(vault, &write, status, body, now_ms);
+        match self.sent.take() {
+            Some(Sent::Item(write)) => return self.pushed(vault, &write, status, body, now_ms),
+            Some(Sent::Folder(write)) => {
+                return self.pushed_folder(vault, write, status, body, now_ms);
+            }
+            None => {}
         }
         let Phase::Pull { since } = self.phase else {
             return Ok(());
@@ -190,18 +220,7 @@ impl Sync {
         let items = page.items.into_iter().map(StoredItem::from);
         let change = Change {
             items: items.map(|it| vault.incoming(it, false)).collect(),
-            folders: page
-                .folders
-                .into_iter()
-                .map(|it| StoredFolder {
-                    folder_id: it.id.to_ascii_lowercase(),
-                    ciphertext: it.envelope,
-                    revision: it.revision_id,
-                    schema_version: it.schema_version,
-                    deleted_at: it.deleted_at,
-                    updated_at: it.updated_at,
-                })
-                .collect(),
+            folders: page.folders.into_iter().map(StoredFolder::from).collect(),
             cursor: Some(page.latest_revision),
             ..Change::default()
         };
@@ -255,8 +274,7 @@ impl Sync {
             vault.store.commit(&change, now_ms)?;
             return Ok(());
         }
-        // Later requests would fail in the same way.
-        if matches!(status, 0 | 401 | 429) || status >= 500 {
+        if ends_sync(status) {
             return Err(SyncError::Server(status));
         }
         let is_delete = write.ciphertext.is_none();
@@ -292,6 +310,84 @@ impl Sync {
             }
         }
         Ok(())
+    }
+
+    /// A folder is only a name, so the last change wins.
+    fn pushed_folder(
+        &mut self,
+        vault: &mut LocalVault,
+        write: QueuedFolder,
+        status: u16,
+        body: &str,
+        now_ms: i64,
+    ) -> Result<(), SyncError> {
+        let id = write.folder_id.clone();
+        if (200..300).contains(&status) {
+            let answer: FolderAnswer = parse(status, body).ok_or(SyncError::Server(502))?;
+            let folder = StoredFolder::from(answer);
+            if folder.folder_id != id {
+                return Err(SyncError::Server(502));
+            }
+            let change = Change {
+                answered_folders: vec![Answered {
+                    item_id: id,
+                    write_id: write.write_id,
+                    revision: folder.revision,
+                }],
+                folders: vec![folder],
+                ..Change::default()
+            };
+            vault.store.commit(&change, now_ms)?;
+            return Ok(());
+        }
+        if ends_sync(status) {
+            return Err(SyncError::Server(status));
+        }
+        let conflict = serde_json::from_value::<Conflict>(request::details(body)).ok();
+        let revision = match (status, conflict) {
+            (409, Some(conflict)) => conflict.current_revision,
+            // The server went back to a backup without it.
+            (404, _) if write.expected_revision > 0 => 0,
+            _ => {
+                self.settled.insert(id);
+                return Ok(());
+            }
+        };
+        if !self.retried.insert(id.clone()) {
+            self.settled.insert(id);
+            return Ok(());
+        }
+        // An edit made since it was sent is newer, and gets its own answer.
+        let mut queue = vault.store.folder_queue()?.into_iter();
+        if queue.any(|it| it.write_id == write.write_id) {
+            let change = Change {
+                enqueue_folders: vec![QueuedFolder {
+                    expected_revision: revision,
+                    ..write
+                }],
+                ..Change::default()
+            };
+            vault.store.commit(&change, now_ms)?;
+        }
+        Ok(())
+    }
+}
+
+/// Later requests would fail in the same way.
+const fn ends_sync(status: u16) -> bool {
+    matches!(status, 0 | 401 | 429) || status >= 500
+}
+
+fn folder_request_of(write: &QueuedFolder) -> ApiRequest {
+    let body = json!({
+        "expected_revision": write.expected_revision,
+        "schema_version": write.schema_version,
+        "envelope": encode(&write.ciphertext),
+    });
+    ApiRequest {
+        method: "PUT",
+        path: format!("/api/v1/vault/folders/{}", write.folder_id),
+        body: Some(body.to_string()),
     }
 }
 
