@@ -1,0 +1,38 @@
+[package]
+name = "oriel-holder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+aho-corasick = "1.1"
+base64 = "0.22"
+brotli = { version = "8.0", default-features = false, features = ["std"] }
+flate2 = "1.1"
+futures-util = "0.3"
+getrandom.workspace = true
+hex = "0.4"
+http = "1"
+oriel-agent-proto.workspace = true
+oriel-crypto.workspace = true
+oriel-domain.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "stream"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "io-util"] }
+url.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+axum = "0.8"
+rcgen = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "service"] }
+tower = "0.5"
+
+[lints]
+workspace = true
