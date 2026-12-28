@@ -57,6 +57,19 @@ pub struct QueuedWrite {
     pub queued_at: i64,
 }
 
+/// A change to a folder that the server does not have yet. There is at most one
+/// for each folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedFolder {
+    pub folder_id: String,
+    /// As in [`QueuedWrite`].
+    pub write_id: String,
+    pub expected_revision: u64,
+    pub schema_version: i32,
+    pub ciphertext: Vec<u8>,
+    pub queued_at: i64,
+}
+
 /// An item from the server.
 #[derive(Debug, Clone)]
 pub struct IncomingItem {
@@ -83,6 +96,9 @@ pub struct Answered {
 pub struct Change {
     pub items: Vec<IncomingItem>,
     pub folders: Vec<StoredFolder>,
+    /// Like `answered`, with the ID of a folder.
+    pub answered_folders: Vec<Answered>,
+    pub enqueue_folders: Vec<QueuedFolder>,
     /// The revision up to which everything is here.
     pub cursor: Option<u64>,
     /// Handled before `enqueue`, which may replace the same change.
@@ -93,6 +109,8 @@ pub struct Change {
 
 const ITEM: &str = "item_id, folder_id, collection_id, ciphertext, revision, schema_version, \
                     deleted_at, created_at, updated_at";
+const FOLDER_WRITE: &str = "folder_id, write_id, expected_revision, schema_version, ciphertext, \
+                            queued_at";
 const WRITE: &str = "item_id, write_id, expected_revision, folder_id, collection_id, \
                      schema_version, ciphertext, queued_at";
 
@@ -124,6 +142,17 @@ fn write_of(row: &Row<'_>) -> rusqlite::Result<QueuedWrite> {
         schema_version: row.get(5)?,
         ciphertext: row.get(6)?,
         queued_at: row.get(7)?,
+    })
+}
+
+fn folder_write_of(row: &Row<'_>) -> rusqlite::Result<QueuedFolder> {
+    Ok(QueuedFolder {
+        folder_id: row.get(0)?,
+        write_id: row.get(1)?,
+        expected_revision: row.get::<_, i64>(2)?.unsigned_abs(),
+        schema_version: row.get(3)?,
+        ciphertext: row.get(4)?,
+        queued_at: row.get(5)?,
     })
 }
 
@@ -169,6 +198,44 @@ fn set_sites(
         conn.execute(
             "INSERT OR IGNORE INTO domain_index (domain_hmac, item_id, local) VALUES (?1, ?2, ?3)",
             params![tag.as_slice(), item_id, is_local],
+        )
+        .map_err(failed)?;
+    }
+    Ok(())
+}
+
+/// Stores the changes to folders, after what the server has said about earlier
+/// ones.
+fn commit_folder_writes(conn: &Connection, change: &Change) -> Result<(), StoreError> {
+    for it in &change.answered_folders {
+        let removed = conn
+            .execute(
+                "DELETE FROM folder_outbox WHERE folder_id = ?1 AND write_id = ?2",
+                params![it.item_id, it.write_id],
+            )
+            .map_err(failed)?;
+        if removed == 0 {
+            conn.execute(
+                "UPDATE folder_outbox SET expected_revision = ?2 WHERE folder_id = ?1",
+                params![it.item_id, signed(it.revision)?],
+            )
+            .map_err(failed)?;
+        }
+    }
+    for write in &change.enqueue_folders {
+        conn.execute(
+            &format!(
+                "INSERT OR REPLACE INTO folder_outbox ({FOLDER_WRITE}) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+            ),
+            params![
+                write.folder_id,
+                write.write_id,
+                signed(write.expected_revision)?,
+                write.schema_version,
+                write.ciphertext,
+                write.queued_at,
+            ],
         )
         .map_err(failed)?;
     }
@@ -285,6 +352,8 @@ impl VaultStore {
             .map_err(failed)?;
         }
 
+        commit_folder_writes(&tx, change)?;
+
         for ((write, _), tags) in change.enqueue.iter().zip(&queued) {
             tx.execute(
                 &format!(
@@ -396,6 +465,16 @@ impl VaultStore {
              FROM folders ORDER BY folder_id",
             &[],
             folder_of,
+        )
+    }
+
+    /// The changes to folders that the server does not have yet, oldest first.
+    pub fn folder_queue(&self) -> Result<Vec<QueuedFolder>, StoreError> {
+        all(
+            self.conn_ref()?,
+            &format!("SELECT {FOLDER_WRITE} FROM folder_outbox ORDER BY queued_at, folder_id"),
+            &[],
+            folder_write_of,
         )
     }
 

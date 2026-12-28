@@ -26,6 +26,7 @@ pub struct Fake {
     pending: Option<ServerLoginStarted>,
     device: Value,
     pub needs_code: bool,
+    /// Folders too, which have no `created_at`.
     pub items: HashMap<String, Value>,
     pub revision: u64,
 }
@@ -170,14 +171,19 @@ impl Fake {
             let latest = items
                 .last()
                 .map_or(since, |it| it["revision_id"].as_u64().unwrap());
+            let (items, folders): (Vec<_>, Vec<_>) = items
+                .into_iter()
+                .partition(|it| it["created_at"] != Value::Null);
             return (
                 200,
                 json!({
-                    "items": items, "folders": [], "latest_revision": latest, "has_more": has_more
+                    "items": items, "folders": folders, "latest_revision": latest, "has_more": has_more
                 }),
             );
         }
-        let id = path.strip_prefix("vault/items/").unwrap().to_owned();
+        let folder = path.strip_prefix("vault/folders/");
+        let id = folder.or_else(|| path.strip_prefix("vault/items/"));
+        let id = id.unwrap().to_owned();
         let expected = match request.method {
             "PUT" => body["expected_revision"].as_u64().unwrap(),
             _ => number("expected_revision"),
@@ -208,11 +214,18 @@ impl Fake {
                 json!({ "id": id, "revision_id": revision, "deleted_at": 5 }),
             );
         }
-        let item = json!({
+        // As the database of the server does.
+        if let Some(folder) = body["folder_id"].as_str() {
+            assert!(self.items.contains_key(folder));
+        }
+        let mut item = json!({
             "id": id, "folder_id": body["folder_id"], "collection_id": body["collection_id"],
             "revision_id": revision, "schema_version": 1, "envelope": body["envelope"],
             "deleted_at": null, "created_at": 1, "updated_at": 1
         });
+        if folder.is_some() {
+            item["created_at"] = Value::Null;
+        }
         self.items.insert(id, item.clone());
         (200, item)
     }

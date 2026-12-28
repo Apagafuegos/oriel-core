@@ -10,6 +10,8 @@ mod detail;
 #[cfg(feature = "store")]
 mod import;
 mod items;
+#[cfg(feature = "store")]
+mod organize;
 mod passkeys;
 mod request;
 mod server_url;
@@ -28,6 +30,8 @@ pub use detail::{DetailField, FieldKind, ItemDetail};
 #[cfg(feature = "store")]
 pub use import::{FileError, Import};
 pub use items::RecordRef;
+#[cfg(feature = "store")]
+pub use organize::Arrange;
 pub use passkeys::{CreatedPasskey, PasskeyHome, webauthn_validate_rp_id};
 pub use request::ApiRequest;
 pub use server_url::{ServerUrlError, parse_server_url};

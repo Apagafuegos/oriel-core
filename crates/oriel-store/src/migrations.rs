@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use crate::StoreError;
 
 /// Current schema version applied by this build.
-pub const CURRENT_SCHEMA_VERSION: i32 = 2;
+pub const CURRENT_SCHEMA_VERSION: i32 = 3;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS items (
@@ -113,6 +113,18 @@ CREATE TABLE folders (
 );
 "#;
 
+/// Folders can be changed on this device as well. At most one change for each.
+const MIGRATION_V3: &str = r#"
+CREATE TABLE folder_outbox (
+    folder_id         TEXT PRIMARY KEY,
+    write_id          TEXT NOT NULL,
+    expected_revision INTEGER NOT NULL,
+    schema_version    INTEGER NOT NULL,
+    ciphertext        BLOB NOT NULL,
+    queued_at         INTEGER NOT NULL
+);
+"#;
+
 /// Apply any pending migrations up to [`CURRENT_SCHEMA_VERSION`].
 pub(crate) fn run(conn: &mut Connection) -> Result<(), StoreError> {
     let version: i32 = conn
@@ -123,7 +135,7 @@ pub(crate) fn run(conn: &mut Connection) -> Result<(), StoreError> {
         return Err(StoreError::UnsupportedSchemaVersion(version));
     }
 
-    for (target, sql) in [(1, MIGRATION_V1), (2, MIGRATION_V2)] {
+    for (target, sql) in [(1, MIGRATION_V1), (2, MIGRATION_V2), (3, MIGRATION_V3)] {
         if version < target {
             let tx = conn.transaction().map_err(|_| StoreError::Database)?;
             tx.execute_batch(sql).map_err(|_| StoreError::Database)?;
