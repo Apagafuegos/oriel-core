@@ -35,6 +35,10 @@ allow = [
     "WTFPL",
     # Used by Mozilla `uniffi` proc-macro FFI scaffolding in `oriel-uniffi`.
     "MPL-2.0",
+    # Used by `rustls` / `aws-lc-rs` / `webpki-roots` in `oriel-holder`.
+    "ISC",
+    "MIT-0",
+    "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.8
 

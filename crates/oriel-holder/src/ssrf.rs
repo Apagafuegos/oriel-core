@@ -2,9 +2,10 @@
 //! ULA, IPv4-mapped IPv6, and NAT64 IP ranges unless explicitly allowed on
 //! that specific login.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 
 use thiserror::Error;
+#[cfg(feature = "reqwest-client")]
 use tokio::net::lookup_host;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -84,16 +85,8 @@ fn is_blocked_ipv6(v6: Ipv6Addr) -> bool {
         || (segs[0] == 0x2001 && segs[1] == 0x0db8)
 }
 
-/// Resolve `host:port` and verify every resolved IP is public unless `allow_private` is set.
-pub async fn resolve_and_pin(
-    raw_host: &str,
-    port: u16,
-    allow_private: bool,
-) -> Result<(String, Vec<SocketAddr>), SsrfError> {
-    let host = raw_host
-        .trim()
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
+fn validate_host_name(raw_host: &str, allow_private: bool) -> Result<String, SsrfError> {
+    let host = raw_host.trim().trim_end_matches('.').to_ascii_lowercase();
     if host.is_empty() {
         return Err(SsrfError::MissingHost);
     }
@@ -108,15 +101,14 @@ pub async fn resolve_and_pin(
     {
         return Err(SsrfError::BlockedHost { host });
     }
+    Ok(host)
+}
 
-    let resolved: Vec<SocketAddr> = lookup_host((host.as_str(), port))
-        .await
-        .map_err(|err| SsrfError::DnsFailed {
-            host: host.clone(),
-            reason: err.to_string(),
-        })?
-        .collect();
-
+fn validate_resolved(
+    host: String,
+    resolved: Vec<SocketAddr>,
+    allow_private: bool,
+) -> Result<(String, Vec<SocketAddr>), SsrfError> {
     if resolved.is_empty() {
         return Err(SsrfError::DnsFailed {
             host,
@@ -136,4 +128,40 @@ pub async fn resolve_and_pin(
     }
 
     Ok((host, resolved))
+}
+
+/// Synchronously resolve `host:port` via `std::net::ToSocketAddrs` and verify
+/// every resolved IP is public unless `allow_private` is set.
+pub fn resolve_and_pin_blocking(
+    raw_host: &str,
+    port: u16,
+    allow_private: bool,
+) -> Result<(String, Vec<SocketAddr>), SsrfError> {
+    let host = validate_host_name(raw_host, allow_private)?;
+    let resolved: Vec<SocketAddr> = (host.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|err| SsrfError::DnsFailed {
+            host: host.clone(),
+            reason: err.to_string(),
+        })?
+        .collect();
+    validate_resolved(host, resolved, allow_private)
+}
+
+/// Resolve `host:port` and verify every resolved IP is public unless `allow_private` is set.
+#[cfg(feature = "reqwest-client")]
+pub async fn resolve_and_pin(
+    raw_host: &str,
+    port: u16,
+    allow_private: bool,
+) -> Result<(String, Vec<SocketAddr>), SsrfError> {
+    let host = validate_host_name(raw_host, allow_private)?;
+    let resolved: Vec<SocketAddr> = lookup_host((host.as_str(), port))
+        .await
+        .map_err(|err| SsrfError::DnsFailed {
+            host: host.clone(),
+            reason: err.to_string(),
+        })?
+        .collect();
+    validate_resolved(host, resolved, allow_private)
 }

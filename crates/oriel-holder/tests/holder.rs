@@ -35,9 +35,8 @@ async fn spawn_https_mock(host: &str, router: Router) -> (SocketAddr, Vec<u8>) {
     let certified = generate_simple_self_signed(vec![host.to_owned()]).unwrap();
     let cert_pem = certified.cert.pem().into_bytes();
     let cert_der = CertificateDer::from(certified.cert.der().to_vec());
-    let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
-        certified.key_pair.serialize_der(),
-    ));
+    let key_der =
+        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(certified.key_pair.serialize_der()));
 
     let tls_cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
@@ -106,7 +105,10 @@ async fn placeholder_bound_to_machine_run_and_ends_on_stop() {
     assert!(reg.lookup(&ph, "machine-a", run, 1_700_000_000).is_some());
     // Wrong machine or wrong run MUST fail.
     assert!(reg.lookup(&ph, "machine-b", run, 1_700_000_000).is_none());
-    assert!(reg.lookup(&ph, "machine-a", [8u8; 16], 1_700_000_000).is_none());
+    assert!(
+        reg.lookup(&ph, "machine-a", [8u8; 16], 1_700_000_000)
+            .is_none()
+    );
 
     // Ending run for a different machine MUST NOT affect machine-a!
     assert_eq!(reg.end_run("machine-b", run), 0);
@@ -235,10 +237,7 @@ async fn body_placeholder_is_never_swapped_and_host_and_port_are_enforced() {
     ));
 
     // 3. Non-allowed port MUST be refused with PortNotAllowed.
-    let bad_port = RequestHead {
-        port: 8443,
-        ..head
-    };
+    let bad_port = RequestHead { port: 8443, ..head };
     let err = engine
         .execute_http(&reg, "vps-1", run, &bad_port, b"", 1_700_000_000)
         .await

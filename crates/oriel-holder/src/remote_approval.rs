@@ -131,8 +131,9 @@ mod tests {
         let mut ledger = RemoteApprovalLedger::new();
 
         // 1. Forged grant signed by attacker key fails.
-        let forged = SignedAgentGrant::sign(make_grant("g-forged", 100, 500, Some(1)), &attacker_sk)
-            .unwrap();
+        let forged =
+            SignedAgentGrant::sign(make_grant("g-forged", 100, 500, Some(1)), &attacker_sk)
+                .unwrap();
         assert_eq!(
             ledger
                 .verify_and_consume(&forged, &account_vk, "vps-1", 200, &req)
@@ -141,8 +142,8 @@ mod tests {
         );
 
         // 2. Valid one-time grant works once, second use rejected as MaxUsesExceeded.
-        let once = SignedAgentGrant::sign(make_grant("g-once", 100, 500, Some(1)), &account_sk)
-            .unwrap();
+        let once =
+            SignedAgentGrant::sign(make_grant("g-once", 100, 500, Some(1)), &account_sk).unwrap();
         assert!(
             ledger
                 .verify_and_consume(&once, &account_vk, "vps-1", 200, &req)

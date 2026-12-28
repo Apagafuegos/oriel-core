@@ -109,7 +109,7 @@ impl LocalCallerPolicy {
 
 /// Verify kernel peer credentials (`SO_PEERCRED` on Linux / `LOCAL_PEERCRED` on macOS)
 /// directly on an accepted Unix domain socket.
-#[cfg(unix)]
+#[cfg(all(unix, feature = "reqwest-client"))]
 pub fn verify_unix_peer(
     stream: &tokio::net::UnixStream,
     policy: &LocalCallerPolicy,

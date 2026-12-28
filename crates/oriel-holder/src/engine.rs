@@ -7,28 +7,34 @@
 //! - Unpacks single `gzip`/`deflate`/`br` only and scrubs EVERY header & body through
 //!   [`MultiEncodingRedactor`] (including binary bodies & 1-byte chunks).
 
-use std::{net::SocketAddr, time::Duration};
-
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+#[cfg(feature = "reqwest-client")]
 use futures_util::StreamExt;
-use http::{HeaderMap, HeaderName, HeaderValue, Method};
+#[cfg(feature = "reqwest-client")]
+use http::HeaderMap;
+use http::{HeaderName, HeaderValue, Method};
 use oriel_agent_proto::{Refusal, RequestHead, ResponseHead, RunId};
 use oriel_domain::agent::{
     SecretHandle, SecretPlace, classify_http_request, is_method_override_header,
 };
+#[cfg(feature = "reqwest-client")]
 use reqwest::redirect::Policy as RedirectPolicy;
+#[cfg(feature = "reqwest-client")]
+use std::{net::SocketAddr, time::Duration};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+#[cfg(feature = "reqwest-client")]
+use crate::ssrf::{SsrfError, resolve_and_pin};
 use crate::{
     placeholders::{PlaceholderRegistry, RegisteredPlaceholder},
     redactor::{
         MAX_DECOMPRESSED_BYTES, MultiEncodingRedactor, RedactorError, decompress_with_limit,
     },
-    ssrf::{SsrfError, resolve_and_pin},
 };
 
 /// Upstream TLS verification policy (production MUST always use [`UpstreamTlsPolicy::SystemRoots`]).
+#[cfg(feature = "reqwest-client")]
 #[derive(Clone, Default)]
 pub enum UpstreamTlsPolicy {
     /// Standard webpki/system TLS verification.
@@ -69,7 +75,328 @@ pub enum HolderError {
     },
 }
 
+/// A validated, substituted outbound HTTPS request ready to be sent by an
+/// HTTP transport (either `reqwest` in [`HolderEngine`] or a platform HTTP
+/// client such as OkHttp on Android via `oriel-uniffi`).
+///
+/// Header values and secret material are wrapped in [`Zeroizing`].
+pub struct PreparedHttpRequest {
+    pub method: String,
+    pub host: String,
+    pub port: u16,
+    pub path_no_query: String,
+    pub url: String,
+    pub allow_private_addrs: bool,
+    pub headers: Vec<(String, Zeroizing<String>)>,
+    pub handle: SecretHandle,
+    pub machine_id: String,
+    pub timestamp_unix: u64,
+    secrets_to_scrub: Vec<Zeroizing<String>>,
+}
+
+impl PreparedHttpRequest {
+    #[must_use]
+    pub fn make_audit(&self, result: &str, redactions: usize) -> Box<AuditRecord> {
+        Box::new(AuditRecord {
+            timestamp_unix: self.timestamp_unix,
+            machine_id: self.machine_id.clone(),
+            handle: Some(self.handle.clone()),
+            host: self.host.clone(),
+            method: self.method.clone(),
+            path_no_query: self.path_no_query.clone(),
+            result: result.to_owned(),
+            redactions,
+        })
+    }
+}
+
+/// Validate a structured agent [`RequestHead`], verify host/port/access policy,
+/// strip hop-by-hop and override headers, and substitute the real secret strictly
+/// into its bound [`SecretPlace`].
+pub fn prepare_http_request(
+    registry: &PlaceholderRegistry,
+    machine_id: &str,
+    run_id: RunId,
+    head: &RequestHead,
+    body: &[u8],
+    now_unix: u64,
+) -> Result<PreparedHttpRequest, HolderError> {
+    let checked_host = head.host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let path_no_query = head.path.split('?').next().unwrap_or(&head.path).to_owned();
+    let method_upper = head.method.to_ascii_uppercase();
+
+    let make_audit = |handle: Option<SecretHandle>, result: &str, redactions: usize| {
+        Box::new(AuditRecord {
+            timestamp_unix: now_unix,
+            machine_id: machine_id.to_owned(),
+            handle,
+            host: checked_host.clone(),
+            method: method_upper.clone(),
+            path_no_query: path_no_query.clone(),
+            result: result.to_owned(),
+            redactions,
+        })
+    };
+
+    if checked_host.is_empty() || !head.path.starts_with('/') {
+        return Err(HolderError::Refused {
+            refusal: Refusal::ProtocolViolation {
+                detail: "invalid host or path".to_owned(),
+            },
+            audit: make_audit(None, "protocol_violation", 0),
+        });
+    }
+
+    if Method::from_bytes(head.method.as_bytes()).is_err() {
+        return Err(HolderError::Refused {
+            refusal: Refusal::ProtocolViolation {
+                detail: "invalid HTTP method".to_owned(),
+            },
+            audit: make_audit(None, "invalid_method", 0),
+        });
+    }
+
+    // Refuse WebSocket upgrades on authenticated requests.
+    if head.headers.iter().any(|(k, v)| {
+        k.eq_ignore_ascii_case("upgrade")
+            || k.to_ascii_lowercase().starts_with("sec-websocket-")
+            || (k.eq_ignore_ascii_case("connection") && v.to_ascii_lowercase().contains("upgrade"))
+    }) {
+        return Err(HolderError::Refused {
+            refusal: Refusal::ProtocolViolation {
+                detail: "WebSockets are refused for authenticated logins".to_owned(),
+            },
+            audit: make_audit(None, "websocket_refused", 0),
+        });
+    }
+
+    // Locate any active placeholder referenced in the request's auth headers.
+    let active_for_run = registry.active_for_run(machine_id, run_id, now_unix);
+    let Some(entry) = find_matching_placeholder(&active_for_run, head) else {
+        return Err(HolderError::Refused {
+            refusal: Refusal::InvalidPlaceholder,
+            audit: make_audit(None, "invalid_placeholder", 0),
+        });
+    };
+
+    let bound = &entry.bound;
+    let handle = Some(bound.handle.clone());
+
+    // 1 & 2. Verify checked `(host, port)` against the login's pinned hosts.
+    match check_host_and_port(&checked_host, head.port, &bound.hosts, bound.allowed_port) {
+        HostPortCheck::Allowed => {}
+        HostPortCheck::HostNotAllowed => {
+            return Err(HolderError::Refused {
+                refusal: Refusal::HostNotAllowed {
+                    host: checked_host.clone(),
+                },
+                audit: make_audit(handle, "host_not_allowed", 0),
+            });
+        }
+        HostPortCheck::PortNotAllowed => {
+            return Err(HolderError::Refused {
+                refusal: Refusal::PortNotAllowed { port: head.port },
+                audit: make_audit(handle, "port_not_allowed", 0),
+            });
+        }
+    }
+
+    // 3. Classify request access level (`Read` vs `ReadWrite`).
+    let content_type = head
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        .map(|(_, v)| v.as_str());
+    let required_access = classify_http_request(
+        &head.method,
+        &head.path,
+        content_type,
+        if body.is_empty() { None } else { Some(body) },
+        bound.graphql_path.as_deref(),
+    );
+    if !bound.access_level.allows(required_access) {
+        return Err(HolderError::Refused {
+            refusal: Refusal::AccessLevelInsufficient {
+                required: required_access,
+            },
+            audit: make_audit(handle, "access_insufficient", 0),
+        });
+    }
+
+    // 4. Rebuild clean headers: drop hop-by-hop, Host, Proxy-*, Range, and method overrides;
+    //    substitute the real secret ONLY in the exact bound `SecretPlace`.
+    let mut clean_headers: Vec<(String, Zeroizing<String>)> = Vec::new();
+    let mut substituted = false;
+
+    for (raw_name, raw_value) in &head.headers {
+        if is_forbidden_request_header(raw_name) {
+            continue;
+        }
+        let Ok(h_name) = HeaderName::from_bytes(raw_name.as_bytes()) else {
+            continue;
+        };
+
+        let maybe_real = try_substitute_bound_header(
+            raw_name,
+            raw_value,
+            &entry.placeholder,
+            &bound.place,
+            bound.username.as_deref().map(String::as_str),
+            bound.secret.as_str(),
+        );
+
+        let final_val_str = match maybe_real {
+            Some(real_val) => {
+                substituted = true;
+                real_val
+            }
+            None => Zeroizing::new(raw_value.clone()),
+        };
+
+        if HeaderValue::from_str(&final_val_str).is_ok() {
+            clean_headers.push((h_name.as_str().to_owned(), final_val_str));
+        }
+    }
+
+    if !substituted {
+        return Err(HolderError::Refused {
+            refusal: Refusal::InvalidPlaceholder,
+            audit: make_audit(handle, "placeholder_not_in_bound_place", 0),
+        });
+    }
+
+    // Request uncompressed answers (decision 4).
+    clean_headers.push((
+        "accept-encoding".to_owned(),
+        Zeroizing::new("identity".to_owned()),
+    ));
+
+    let url = if head.port == 443 {
+        format!("https://{checked_host}{}", head.path)
+    } else {
+        format!("https://{checked_host}:{}{}", head.port, head.path)
+    };
+
+    let mut secrets_to_scrub: Vec<Zeroizing<String>> = vec![bound.secret.clone()];
+    if let Some(user) = &bound.username {
+        secrets_to_scrub.push(Zeroizing::new(format!(
+            "{}:{}",
+            user.as_str(),
+            bound.secret.as_str()
+        )));
+    }
+
+    Ok(PreparedHttpRequest {
+        method: method_upper,
+        host: checked_host,
+        port: head.port,
+        path_no_query,
+        url,
+        allow_private_addrs: bound.allow_private_addrs,
+        headers: clean_headers,
+        handle: bound.handle.clone(),
+        machine_id: machine_id.to_owned(),
+        timestamp_unix: now_unix,
+        secrets_to_scrub,
+    })
+}
+
+/// Decompress (single `gzip`/`deflate`/`br` only) and run the full
+/// [`MultiEncodingRedactor`] across every response header and body byte.
+pub fn finalize_http_response(
+    prepared: &PreparedHttpRequest,
+    status: u16,
+    raw_headers: &[(String, String)],
+    raw_body: &[u8],
+) -> Result<ExecutedResponse, HolderError> {
+    if raw_body.len() > MAX_DECOMPRESSED_BYTES {
+        return Err(HolderError::Refused {
+            refusal: Refusal::UnsupportedEncoding,
+            audit: prepared.make_audit("body_too_large", 0),
+        });
+    }
+
+    let secret_refs: Vec<&str> = prepared
+        .secrets_to_scrub
+        .iter()
+        .map(|s| s.as_str())
+        .collect();
+    let redactor =
+        MultiEncodingRedactor::from_secrets(&secret_refs).map_err(|err| HolderError::Refused {
+            refusal: Refusal::Internal {
+                detail: err.to_string(),
+            },
+            audit: prepared.make_audit("redactor_error", 0),
+        })?;
+
+    let content_encoding = raw_headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-encoding"))
+        .map(|(_, v)| v.as_str());
+
+    let mut resp_headers = Vec::new();
+    let mut total_redactions = 0usize;
+    for (name, value) in raw_headers {
+        if name.eq_ignore_ascii_case("content-encoding")
+            || name.eq_ignore_ascii_case("content-length")
+            || name.eq_ignore_ascii_case("transfer-encoding")
+            || name.eq_ignore_ascii_case("trailer")
+        {
+            continue;
+        }
+        let (scrubbed, count) = redactor.redact_str(value);
+        total_redactions = total_redactions.saturating_add(count);
+        resp_headers.push((name.clone(), scrubbed));
+    }
+
+    let unpacked = decompress_with_limit(content_encoding, raw_body, MAX_DECOMPRESSED_BYTES)
+        .map_err(|err| {
+            let refusal = match err {
+                RedactorError::UnsupportedEncoding { .. }
+                | RedactorError::Decompression { .. }
+                | RedactorError::DecompressionLimitExceeded { .. } => Refusal::UnsupportedEncoding,
+                RedactorError::Build(detail) => Refusal::Internal { detail },
+            };
+            HolderError::Refused {
+                refusal,
+                audit: prepared.make_audit("unsupported_encoding", total_redactions),
+            }
+        })?;
+
+    let mut streamer = redactor.stream_writer(Vec::with_capacity(unpacked.len()));
+    for chunk in unpacked.chunks(16 * 1024) {
+        streamer
+            .write_chunk(chunk)
+            .map_err(|err| HolderError::Refused {
+                refusal: Refusal::Internal {
+                    detail: err.to_string(),
+                },
+                audit: prepared.make_audit("scrub_failed", total_redactions),
+            })?;
+    }
+    let (scrubbed_body, body_redactions) =
+        streamer.finish().map_err(|err| HolderError::Refused {
+            refusal: Refusal::Internal {
+                detail: err.to_string(),
+            },
+            audit: prepared.make_audit("scrub_failed", total_redactions),
+        })?;
+    total_redactions = total_redactions.saturating_add(body_redactions);
+
+    let audit = *prepared.make_audit("ok", total_redactions);
+    Ok(ExecutedResponse {
+        head: ResponseHead {
+            status,
+            headers: resp_headers,
+            has_body: !scrubbed_body.is_empty(),
+        },
+        body: scrubbed_body,
+        audit,
+    })
+}
+
 /// Stateless executor configured with upstream TLS and optional DNS pin overrides for testing.
+#[cfg(feature = "reqwest-client")]
 #[derive(Clone, Default)]
 pub struct HolderEngine {
     tls_policy: UpstreamTlsPolicy,
@@ -80,6 +407,7 @@ pub struct HolderEngine {
     test_dns_override: Option<(String, SocketAddr)>,
 }
 
+#[cfg(feature = "reqwest-client")]
 impl HolderEngine {
     #[must_use]
     pub fn new() -> Self {
@@ -113,117 +441,19 @@ impl HolderEngine {
         body: &[u8],
         now_unix: u64,
     ) -> Result<ExecutedResponse, HolderError> {
-        let checked_host = head.host.trim().trim_end_matches('.').to_ascii_lowercase();
-        let path_no_query = head
-            .path
-            .split('?')
-            .next()
-            .unwrap_or(&head.path)
-            .to_owned();
+        let prepared = prepare_http_request(registry, machine_id, run_id, head, body, now_unix)?;
 
-        let make_audit =
-            |handle: Option<SecretHandle>, result: &str, redactions: usize| Box::new(AuditRecord {
-                timestamp_unix: now_unix,
-                machine_id: machine_id.to_owned(),
-                handle,
-                host: checked_host.clone(),
-                method: head.method.to_ascii_uppercase(),
-                path_no_query: path_no_query.clone(),
-                result: result.to_owned(),
-                redactions,
-            });
-
-        if checked_host.is_empty() || !head.path.starts_with('/') {
-            return Err(HolderError::Refused {
-                refusal: Refusal::ProtocolViolation {
-                    detail: "invalid host or path".to_owned(),
-                },
-                audit: make_audit(None, "protocol_violation", 0),
-            });
-        }
-
-        // Refuse WebSocket upgrades on authenticated requests.
-        if head.headers.iter().any(|(k, v)| {
-            k.eq_ignore_ascii_case("upgrade")
-                || k.to_ascii_lowercase().starts_with("sec-websocket-")
-                || (k.eq_ignore_ascii_case("connection")
-                    && v.to_ascii_lowercase().contains("upgrade"))
-        }) {
-            return Err(HolderError::Refused {
-                refusal: Refusal::ProtocolViolation {
-                    detail: "WebSockets are refused for authenticated logins".to_owned(),
-                },
-                audit: make_audit(None, "websocket_refused", 0),
-            });
-        }
-
-        // Locate any active placeholder referenced in the request's auth headers.
-        let active_for_run = registry.active_for_run(machine_id, run_id, now_unix);
-        let matched = find_matching_placeholder(&active_for_run, head);
-
-        let Some(entry) = matched else {
-            // Check if the request carries a known placeholder from another machine/run/expired
-            // or placed in a wrong location -> fail closed if a placeholder was expected.
-            return Err(HolderError::Refused {
-                refusal: Refusal::InvalidPlaceholder,
-                audit: make_audit(None, "invalid_placeholder", 0),
-            });
-        };
-
-        let bound = &entry.bound;
-        let handle = Some(bound.handle.clone());
-
-        // 1 & 2. Verify checked `(host, port)` against the login's pinned hosts
-        // (supporting both `"host"` using `allowed_port`/443 and per-host `"host:port"`).
-        match check_host_and_port(&checked_host, head.port, &bound.hosts, bound.allowed_port) {
-            HostPortCheck::Allowed => {}
-            HostPortCheck::HostNotAllowed => {
-                return Err(HolderError::Refused {
-                    refusal: Refusal::HostNotAllowed {
-                        host: checked_host.clone(),
-                    },
-                    audit: make_audit(handle, "host_not_allowed", 0),
-                });
-            }
-            HostPortCheck::PortNotAllowed => {
-                return Err(HolderError::Refused {
-                    refusal: Refusal::PortNotAllowed { port: head.port },
-                    audit: make_audit(handle, "port_not_allowed", 0),
-                });
-            }
-        }
-
-        // 3. Classify request access level (`Read` vs `ReadWrite`).
-        let content_type = head
-            .headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-            .map(|(_, v)| v.as_str());
-        let required_access = classify_http_request(
-            &head.method,
-            &head.path,
-            content_type,
-            if body.is_empty() { None } else { Some(body) },
-            bound.graphql_path.as_deref(),
-        );
-        if !bound.access_level.allows(required_access) {
-            return Err(HolderError::Refused {
-                refusal: Refusal::AccessLevelInsufficient {
-                    required: required_access,
-                },
-                audit: make_audit(handle, "access_insufficient", 0),
-            });
-        }
-
-        // 4. Resolve DNS & enforce SSRF private-IP block (unless login explicitly allows private).
+        // Resolve DNS & enforce SSRF private-IP block (unless login explicitly allows private).
         let pinned_addrs: Vec<SocketAddr> = match &self.test_dns_override {
-            Some((override_host, addr)) if *override_host == checked_host => vec![*addr],
-            _ => match resolve_and_pin(&checked_host, head.port, bound.allow_private_addrs).await {
+            Some((override_host, addr)) if *override_host == prepared.host => vec![*addr],
+            _ => match resolve_and_pin(&prepared.host, prepared.port, prepared.allow_private_addrs)
+                .await
+            {
                 Ok((_, addrs)) => addrs,
                 Err(SsrfError::BlockedHost { .. } | SsrfError::BlockedIp { .. }) => {
                     return Err(HolderError::Refused {
                         refusal: Refusal::PrivateAddressBlocked,
-                        audit: make_audit(handle, "private_address_blocked", 0),
+                        audit: prepared.make_audit("private_address_blocked", 0),
                     });
                 }
                 Err(err) => {
@@ -231,27 +461,27 @@ impl HolderEngine {
                         refusal: Refusal::UpstreamFailed {
                             detail: err.to_string(),
                         },
-                        audit: make_audit(handle, "dns_failed", 0),
+                        audit: prepared.make_audit("dns_failed", 0),
                     });
                 }
             },
         };
 
-        // 5. Build a brand-new reqwest client with NO shared connection pool between logins,
-        //    NO automatic redirects, and pinned resolved SocketAddrs.
+        // Build a brand-new reqwest client with NO shared connection pool between logins,
+        // NO automatic redirects, and pinned resolved SocketAddrs.
         let mut client_builder = reqwest::Client::builder()
             .redirect(RedirectPolicy::none())
             .pool_max_idle_per_host(0)
             .connect_timeout(self.connect_timeout)
             .timeout(self.request_timeout)
-            .resolve_to_addrs(&checked_host, &pinned_addrs);
+            .resolve_to_addrs(&prepared.host, &pinned_addrs);
 
         if let UpstreamTlsPolicy::CustomRootPem(pem) = &self.tls_policy {
             let cert = reqwest::Certificate::from_pem(pem).map_err(|err| HolderError::Refused {
                 refusal: Refusal::Internal {
                     detail: format!("invalid root CA: {err}"),
                 },
-                audit: make_audit(handle.clone(), "tls_config_error", 0),
+                audit: prepared.make_audit("tls_config_error", 0),
             })?;
             client_builder = client_builder
                 .tls_built_in_root_certs(false)
@@ -262,75 +492,30 @@ impl HolderEngine {
             refusal: Refusal::Internal {
                 detail: err.to_string(),
             },
-            audit: make_audit(handle.clone(), "client_build_error", 0),
+            audit: prepared.make_audit("client_build_error", 0),
         })?;
 
-        let method = Method::from_bytes(head.method.as_bytes()).map_err(|_| {
-            HolderError::Refused {
+        let method =
+            Method::from_bytes(prepared.method.as_bytes()).map_err(|_| HolderError::Refused {
                 refusal: Refusal::ProtocolViolation {
                     detail: "invalid HTTP method".to_owned(),
                 },
-                audit: make_audit(handle.clone(), "invalid_method", 0),
-            }
-        })?;
+                audit: prepared.make_audit("invalid_method", 0),
+            })?;
 
-        // 6. Rebuild clean headers: drop hop-by-hop, Host, Proxy-*, Range, and method overrides;
-        //    substitute the real secret ONLY in the exact bound `SecretPlace`.
         let mut clean_headers = HeaderMap::new();
-        let mut substituted = false;
-
-        for (raw_name, raw_value) in &head.headers {
-            if is_forbidden_request_header(raw_name) {
-                continue;
-            }
-            let Ok(h_name) = HeaderName::from_bytes(raw_name.as_bytes()) else {
-                continue;
-            };
-
-            let maybe_real = try_substitute_bound_header(
-                raw_name,
-                raw_value,
-                &entry.placeholder,
-                &bound.place,
-                bound.username.as_deref().map(String::as_str),
-                bound.secret.as_str(),
-            );
-
-            let final_val_str = match maybe_real {
-                Some(real_val) => {
-                    substituted = true;
-                    real_val
-                }
-                None => Zeroizing::new(raw_value.clone()),
-            };
-
-            if let Ok(h_val) = HeaderValue::from_str(&final_val_str) {
+        for (name, val) in &prepared.headers {
+            if let (Ok(h_name), Ok(h_val)) = (
+                HeaderName::from_bytes(name.as_bytes()),
+                HeaderValue::from_str(val.as_str()),
+            ) {
                 clean_headers.append(h_name, h_val);
             }
         }
 
-        if !substituted {
-            return Err(HolderError::Refused {
-                refusal: Refusal::InvalidPlaceholder,
-                audit: make_audit(handle, "placeholder_not_in_bound_place", 0),
-            });
-        }
-
-        // Request uncompressed answers (decision 4).
-        clean_headers.insert(
-            http::header::ACCEPT_ENCODING,
-            HeaderValue::from_static("identity"),
-        );
-
-        let url = if head.port == 443 {
-            format!("https://{checked_host}{}", head.path)
-        } else {
-            format!("https://{checked_host}:{}{}", head.port, head.path)
-        };
-
         // Note: `body` is sent UNMODIFIED — placeholders inside the body are NEVER swapped!
         let upstream_resp = client
-            .request(method, &url)
+            .request(method, &prepared.url)
             .headers(clean_headers)
             .body(body.to_vec())
             .send()
@@ -339,50 +524,16 @@ impl HolderEngine {
                 refusal: Refusal::UpstreamFailed {
                     detail: err.to_string(),
                 },
-                audit: make_audit(handle.clone(), "upstream_failed", 0),
-            })?;
-
-        // 7. Compile multi-encoding DFA redactor covering the real secret (and Basic-Auth pair).
-        let mut secrets_to_scrub: Vec<Zeroizing<String>> = vec![bound.secret.clone()];
-        if let Some(user) = &bound.username {
-            secrets_to_scrub.push(Zeroizing::new(format!("{}:{}", user.as_str(), bound.secret.as_str())));
-        }
-        let secret_refs: Vec<&str> = secrets_to_scrub.iter().map(|s| s.as_str()).collect();
-        let redactor =
-            MultiEncodingRedactor::from_secrets(&secret_refs).map_err(|err| {
-                HolderError::Refused {
-                    refusal: Refusal::Internal {
-                        detail: err.to_string(),
-                    },
-                    audit: make_audit(handle.clone(), "redactor_error", 0),
-                }
+                audit: prepared.make_audit("upstream_failed", 0),
             })?;
 
         let status = upstream_resp.status().as_u16();
-        let content_encoding = upstream_resp
+        let raw_headers: Vec<(String, String)> = upstream_resp
             .headers()
-            .get(http::header::CONTENT_ENCODING)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
+            .iter()
+            .map(|(k, v)| (k.as_str().to_owned(), v.to_str().unwrap_or("").to_owned()))
+            .collect();
 
-        // Scrub response headers (dropping Content-Encoding since we unpack and drop trailers).
-        let mut resp_headers = Vec::new();
-        let mut total_redactions = 0usize;
-        for (name, value) in upstream_resp.headers() {
-            if name == http::header::CONTENT_ENCODING
-                || name == http::header::CONTENT_LENGTH
-                || name == http::header::TRANSFER_ENCODING
-                || name == http::header::TRAILER
-            {
-                continue;
-            }
-            let raw_val = value.to_str().unwrap_or("");
-            let (scrubbed, count) = redactor.redact_str(raw_val);
-            total_redactions = total_redactions.saturating_add(count);
-            resp_headers.push((name.as_str().to_owned(), scrubbed));
-        }
-
-        // Stream response body through bounded collector + decompression + full streaming DFA scrubber.
         let mut raw_body = Vec::new();
         let mut stream = upstream_resp.bytes_stream();
         while let Some(chunk_res) = stream.next().await {
@@ -390,66 +541,18 @@ impl HolderEngine {
                 refusal: Refusal::UpstreamFailed {
                     detail: err.to_string(),
                 },
-                audit: make_audit(handle.clone(), "upstream_body_failed", total_redactions),
+                audit: prepared.make_audit("upstream_body_failed", 0),
             })?;
             if raw_body.len().saturating_add(chunk.len()) > MAX_DECOMPRESSED_BYTES {
                 return Err(HolderError::Refused {
                     refusal: Refusal::UnsupportedEncoding,
-                    audit: make_audit(handle.clone(), "body_too_large", total_redactions),
+                    audit: prepared.make_audit("body_too_large", 0),
                 });
             }
             raw_body.extend_from_slice(&chunk);
         }
 
-        let unpacked = decompress_with_limit(
-            content_encoding.as_deref(),
-            &raw_body,
-            MAX_DECOMPRESSED_BYTES,
-        )
-        .map_err(|err| {
-            let refusal = match err {
-                RedactorError::UnsupportedEncoding { .. }
-                | RedactorError::Decompression { .. }
-                | RedactorError::DecompressionLimitExceeded { .. } => Refusal::UnsupportedEncoding,
-                RedactorError::Build(detail) => Refusal::Internal { detail },
-            };
-            HolderError::Refused {
-                refusal,
-                audit: make_audit(handle.clone(), "unsupported_encoding", total_redactions),
-            }
-        })?;
-
-        // Run the full streaming DFA scrubber over EVERY body (any or no declared Content-Type).
-        let mut streamer = redactor.stream_writer(Vec::with_capacity(unpacked.len()));
-        for chunk in unpacked.chunks(16 * 1024) {
-            streamer
-                .write_chunk(chunk)
-                .map_err(|err| HolderError::Refused {
-                    refusal: Refusal::Internal {
-                        detail: err.to_string(),
-                    },
-                    audit: make_audit(handle.clone(), "scrub_failed", total_redactions),
-                })?;
-        }
-        let (scrubbed_body, body_redactions) =
-            streamer.finish().map_err(|err| HolderError::Refused {
-                refusal: Refusal::Internal {
-                    detail: err.to_string(),
-                },
-                audit: make_audit(handle.clone(), "scrub_failed", total_redactions),
-            })?;
-        total_redactions = total_redactions.saturating_add(body_redactions);
-
-        let audit = *make_audit(handle, "ok", total_redactions);
-        Ok(ExecutedResponse {
-            head: ResponseHead {
-                status,
-                headers: resp_headers,
-                has_body: !scrubbed_body.is_empty(),
-            },
-            body: scrubbed_body,
-            audit,
-        })
+        finalize_http_response(&prepared, status, &raw_headers, &raw_body)
     }
 }
 

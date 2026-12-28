@@ -78,7 +78,10 @@ impl HolderSshSigner {
         let entry = self.keys.get(handle)?;
         let sk = SigningKey::from_bytes(&entry.seed);
         let blob = encode_openssh_ed25519_pubkey(sk.verifying_key().as_bytes());
-        let pub_line = format!("ssh-ed25519 {}", base64::engine::general_purpose::STANDARD.encode(&blob));
+        let pub_line = format!(
+            "ssh-ed25519 {}",
+            base64::engine::general_purpose::STANDARD.encode(&blob)
+        );
         let fp = format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(&blob)));
         Some((pub_line, fp))
     }
@@ -100,7 +103,11 @@ impl HolderSshSigner {
             return Err(SshSignError::MissingSessionBinding);
         }
 
-        let norm_host = binding.host.trim().trim_end_matches('.').to_ascii_lowercase();
+        let norm_host = binding
+            .host
+            .trim()
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
         let host_ok = entry.approved_hosts.iter().any(|allowed| {
             allowed
                 .host
@@ -235,7 +242,9 @@ mod tests {
         let valid_data = build_userauth_data(&session_id);
 
         // Approved host + valid SSH userauth succeeds.
-        let sig = signer.sign_userauth(&handle, &binding, &valid_data).unwrap();
+        let sig = signer
+            .sign_userauth(&handle, &binding, &valid_data)
+            .unwrap();
         assert!(sig.len() > 64);
 
         // Missing session binding refused.
@@ -244,7 +253,9 @@ mod tests {
             ..binding.clone()
         };
         assert_eq!(
-            signer.sign_userauth(&handle, &no_bind, &valid_data).unwrap_err(),
+            signer
+                .sign_userauth(&handle, &no_bind, &valid_data)
+                .unwrap_err(),
             SshSignError::MissingSessionBinding
         );
 

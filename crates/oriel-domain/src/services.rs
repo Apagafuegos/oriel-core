@@ -163,9 +163,7 @@ pub fn find_service_by_host(host: &str) -> Option<&'static KnownService> {
 
 /// Find a service by environment variable name (exact match).
 pub fn find_service_by_env_var(var: &str) -> Option<&'static KnownService> {
-    KNOWN_SERVICES
-        .iter()
-        .find(|s| s.env_vars.contains(&var))
+    KNOWN_SERVICES.iter().find(|s| s.env_vars.contains(&var))
 }
 
 const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -206,7 +204,10 @@ mod tests {
         let gh = find_service_by_id("GITHUB").unwrap();
         assert_eq!(gh.secret_place(), SecretPlace::Bearer);
         let gl = find_service_by_id("gitlab").unwrap();
-        assert_eq!(gl.secret_place(), SecretPlace::Header("PRIVATE-TOKEN".into()));
+        assert_eq!(
+            gl.secret_place(),
+            SecretPlace::Header("PRIVATE-TOKEN".into())
+        );
         let an = find_service_by_id("Anthropic").unwrap();
         assert_eq!(an.secret_place(), SecretPlace::Header("x-api-key".into()));
     }
@@ -217,9 +218,14 @@ mod tests {
             find_service_by_host("API.GitHub.com:443.").unwrap().id,
             "github"
         );
-        assert_eq!(find_service_by_host("api.github.com.").unwrap().id, "github");
         assert_eq!(
-            find_service_by_host("api-inference.huggingface.co").unwrap().id,
+            find_service_by_host("api.github.com.").unwrap().id,
+            "github"
+        );
+        assert_eq!(
+            find_service_by_host("api-inference.huggingface.co")
+                .unwrap()
+                .id,
             "huggingface"
         );
         assert!(find_service_by_host("example.com").is_none());
@@ -228,7 +234,10 @@ mod tests {
     #[test]
     fn env_var_lookup() {
         assert_eq!(find_service_by_env_var("GH_TOKEN").unwrap().id, "github");
-        assert_eq!(find_service_by_env_var("OPENAI_API_KEY").unwrap().id, "openai");
+        assert_eq!(
+            find_service_by_env_var("OPENAI_API_KEY").unwrap().id,
+            "openai"
+        );
         assert!(find_service_by_env_var("gh_token").is_none());
     }
 
@@ -238,9 +247,15 @@ mod tests {
         let p = format_placeholder(Some(gh), [0xab; 16]);
         assert!(p.starts_with("ghp_"));
         assert_eq!(p.len(), 40);
-        assert!(p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+        assert!(
+            p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        );
         // 128 bits of entropy encoded as 32 hex chars after the prefix.
-        assert_eq!(&p[gh.placeholder_prefix.len()..gh.placeholder_prefix.len() + 32], "ab".repeat(16));
+        assert_eq!(
+            &p[gh.placeholder_prefix.len()..gh.placeholder_prefix.len() + 32],
+            "ab".repeat(16)
+        );
         let generic = format_placeholder(None, [1; 16]);
         assert!(generic.starts_with("oriel_ph_"));
         assert_eq!(generic.len(), "oriel_ph_".len() + 32);

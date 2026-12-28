@@ -496,7 +496,10 @@ mod tests {
 
         let mut encoded = encode_to_holder(&ToHolder::Reset { stream: 1 }).unwrap();
         encoded.push(0);
-        assert_eq!(decode_to_holder(&encoded).unwrap_err(), AgentProtoError::Codec);
+        assert_eq!(
+            decode_to_holder(&encoded).unwrap_err(),
+            AgentProtoError::Codec
+        );
     }
 
     #[test]

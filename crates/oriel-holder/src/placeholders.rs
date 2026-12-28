@@ -121,7 +121,8 @@ impl PlaceholderRegistry {
     /// Immediately drop & zeroize every placeholder bound to `machine_id`.
     pub fn revoke_machine(&mut self, machine_id: &str) -> usize {
         let before = self.by_placeholder.len();
-        self.by_placeholder.retain(|_, v| v.machine_id != machine_id);
+        self.by_placeholder
+            .retain(|_, v| v.machine_id != machine_id);
         before - self.by_placeholder.len()
     }
 

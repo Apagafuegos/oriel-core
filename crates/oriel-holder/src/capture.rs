@@ -148,8 +148,13 @@ pub fn capture_token_from_response(
     rule: &TokenCaptureRule,
     response_body: &[u8],
 ) -> Result<(Vec<u8>, SecretHandle, String, Zeroizing<String>), CaptureError> {
-    let mut doc: Value = serde_json::from_slice(response_body).map_err(|_| CaptureError::InvalidJson)?;
-    let segments: Vec<&str> = rule.json_path.split('.').filter(|s| !s.is_empty()).collect();
+    let mut doc: Value =
+        serde_json::from_slice(response_body).map_err(|_| CaptureError::InvalidJson)?;
+    let segments: Vec<&str> = rule
+        .json_path
+        .split('.')
+        .filter(|s| !s.is_empty())
+        .collect();
     if segments.is_empty() {
         return Err(CaptureError::TokenNotFound {
             path: rule.json_path.clone(),
@@ -252,7 +257,10 @@ mod tests {
         let rewritten_str = String::from_utf8(rewritten).unwrap();
         assert!(!rewritten_str.contains("cf_real_secret_token_999"));
         assert!(rewritten_str.contains(&ph));
-        assert!(reg.lookup(&ph, "vps-1", [0x33; 16], 1_700_000_010).is_some());
+        assert!(
+            reg.lookup(&ph, "vps-1", [0x33; 16], 1_700_000_010)
+                .is_some()
+        );
 
         // Unknown response shape MUST withhold the answer.
         let unknown = br#"{"unexpected_field":"cf_real_secret_token_999"}"#;

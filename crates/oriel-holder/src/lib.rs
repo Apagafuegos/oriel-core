@@ -14,6 +14,7 @@
 pub mod broker;
 pub mod capture;
 pub mod engine;
+#[cfg(feature = "reqwest-client")]
 pub mod mint;
 pub mod placeholders;
 pub mod redactor;
@@ -29,7 +30,13 @@ pub use capture::{
     CaptureError, CreateSpec, CreatedLoginMeta, CreatedSecretMaterial, TokenCaptureRule,
     capture_token_from_response, create_at_holder,
 };
-pub use engine::{AuditRecord, ExecutedResponse, HolderEngine, HolderError, UpstreamTlsPolicy};
+pub use engine::{
+    AuditRecord, ExecutedResponse, HolderError, PreparedHttpRequest, finalize_http_response,
+    prepare_http_request,
+};
+#[cfg(feature = "reqwest-client")]
+pub use engine::{HolderEngine, UpstreamTlsPolicy};
+#[cfg(feature = "reqwest-client")]
 pub use mint::{
     MAX_MINT_TTL_SECS, MIN_MINT_TTL_SECS, MintError, MintProviderConfig, MintRequest, TokenMinter,
 };
@@ -40,4 +47,6 @@ pub use redactor::{
 };
 pub use remote_approval::{RemoteApprovalError, RemoteApprovalLedger};
 pub use ssh::{ApprovedSshHost, HolderSshSigner, SshSignError};
-pub use ssrf::{SsrfError, is_blocked_ip, resolve_and_pin};
+#[cfg(feature = "reqwest-client")]
+pub use ssrf::resolve_and_pin;
+pub use ssrf::{SsrfError, is_blocked_ip, resolve_and_pin_blocking};

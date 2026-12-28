@@ -5,6 +5,7 @@
 //! caller can wipe, and not as strings. Everything blocks, and deriving a key
 //! from a password takes long, so never call this from the main thread.
 
+mod agents;
 mod auth;
 mod vault;
 
@@ -19,6 +20,7 @@ use oriel_domain::{
     uri::registrable_domain as domain_registrable_domain,
 };
 
+pub use agents::*;
 pub use auth::*;
 pub use vault::*;
 

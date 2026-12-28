@@ -83,7 +83,8 @@ pub fn classify_http_request(
 
     // 1. Git smart HTTP fetch (`POST */git-upload-pack`).
     if clean_path.ends_with("/git-upload-pack")
-        && media_type.is_some_and(|m| m.eq_ignore_ascii_case("application/x-git-upload-pack-request"))
+        && media_type
+            .is_some_and(|m| m.eq_ignore_ascii_case("application/x-git-upload-pack-request"))
     {
         return AccessLevel::Read;
     }
